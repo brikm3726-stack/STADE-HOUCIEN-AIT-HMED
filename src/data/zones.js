@@ -2,8 +2,7 @@
  * ─────────────────────────────────────────────────────────────
  *  BILLETTERIE — tribunes, blocs et catégories de places
  * ─────────────────────────────────────────────────────────────
- *  ⚠️ Les prix ci-dessous sont des EXEMPLES. Remplacez-les par les vrais
- *     tarifs puis passez `demoPrices: false` dans src/config.js.
+ *  Tarifs fixés par le client (déc. 2026) : 500 DA toutes les places, 5 000 DA la loge VIP.
  *
  *  `range` = secteur angulaire de la tribune en degrés
  *  (0° = virage Est, 90° = tribune Sud, 180° = virage Ouest, 270° = Nord).
@@ -12,8 +11,8 @@
 
 export const CATEGORIES = {
   vip: { label: 'Loge VIP', short: 'VIP', color: '#f5c451', price: 5000 },
-  honneur: { label: 'Tribune d’honneur', short: 'Honneur', color: '#2ee88a', price: 2000 },
-  laterale: { label: 'Tribune latérale', short: 'Latérale', color: '#4cc9f0', price: 1000 },
+  honneur: { label: 'Tribune d’honneur', short: 'Honneur', color: '#2ee88a', price: 500 },
+  laterale: { label: 'Tribune latérale', short: 'Latérale', color: '#4cc9f0', price: 500 },
   virage: { label: 'Virage', short: 'Virage', color: '#b197fc', price: 500 },
 };
 

@@ -40,7 +40,7 @@ export const CONFIG = {
    * true = les prix des billets (src/data/zones.js) sont des EXEMPLES :
    * un badge « Prix indicatif » est affiché. Passez à false avec les vrais tarifs.
    */
-  demoPrices: true,
+  demoPrices: false,
 };
 
 export const hasWhatsApp = () => /^\d{8,15}$/.test(CONFIG.whatsapp);

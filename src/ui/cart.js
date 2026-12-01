@@ -92,7 +92,7 @@ export function flyToCart(sourceEl) {
   if (!sourceEl || !target || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const r = sourceEl.getBoundingClientRect();
   const t = target.getBoundingClientRect();
-  if (!r.width) return;
+  if (!r.width || !t.width) return; // bouton du panier masqué : pas d'animation de vol
   const ghost = sourceEl.cloneNode(true);
   ghost.classList.add('fly-ghost');
   Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });

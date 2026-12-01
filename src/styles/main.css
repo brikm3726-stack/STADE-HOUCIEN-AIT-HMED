@@ -555,6 +555,9 @@ main,
   gap: 10px;
   z-index: 2;
 }
+.cartbtn[hidden] {
+  display: none !important;
+}
 .cartbtn {
   display: flex;
   align-items: center;
