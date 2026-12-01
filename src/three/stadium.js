@@ -19,7 +19,7 @@ import {
 import { buildRoof } from './roof.js';
 import { buildVipLounge, vipPhiRange } from './vip.js';
 import { buildStreets } from './streets.js';
-import { SITE_PHOTO, SITE_GATE, PHOTO_SUN_DIR, buildPhotoGround, buildPhotoTrees, photoSky } from './site.js';
+import { SITE_PHOTO, SITE_GATE, PHOTO_SUN_DIR, photoToWorld, buildPhotoGround, buildPhotoTrees, photoSky } from './site.js';
 
 const D = THREE.MathUtils.degToRad;
 const TAU = Math.PI * 2;
@@ -1083,6 +1083,10 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   buildEnvironment(root, { low, refs, skyImg });
   if (siteImg) {
     buildPhotoGround(root, refs, { img: siteImg, aniso, facadeO: FACADE_O });
+    // emprise de la photo : la caméra aérienne ne doit jamais voir au-delà
+    const c0 = photoToWorld(0, 0);
+    const c1 = photoToWorld(SITE_PHOTO.w, SITE_PHOTO.h);
+    refs.siteRect = { x0: Math.min(c0.x, c1.x), x1: Math.max(c0.x, c1.x), z0: Math.min(c0.z, c1.z), z1: Math.max(c0.z, c1.z) };
     buildPhotoTrees(root, refs, { img: siteImg, low, clear: [{ x: gateX, z: gateZ + 12, r: 12 }, { x: gateX, z: gateZ + 30, r: 12 }] });
   }
   buildStreets(root, refs, { low, gateZ: gateZ0, gateX, photo: !!siteImg, gatePathZ: siteImg ? SITE_GATE.roadInnerZ : 0 });

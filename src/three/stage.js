@@ -8,6 +8,9 @@ import { buildStadium, SUN_DIR } from './stadium.js';
 import { vipEnvScene } from './vip.js';
 import { sep } from './shape.js';
 
+/** Plans aériens : cadrés pour ne montrer que le site photographié. */
+const AERIAL = new Set(['overview', 'complex', 'drone', 'topdown']);
+
 const TAU = Math.PI * 2;
 const wrap = (a) => {
   let r = (a + Math.PI) % TAU;
@@ -333,9 +336,70 @@ export class Stage {
     }
   }
 
+  /**
+   * Vues aériennes : tout le cadre de l'écran reste sur la photo du site (arbres, verdure),
+   * jamais sur le vide au-delà. Renvoie { dist, el } corrigés pour l'orientation az :
+   * on rapproche d'abord la caméra, puis on la redresse si la vue est trop rasante.
+   */
+  fitSite(tx, ty, tz, dist, el, az) {
+    const r = this.refs?.siteRect;
+    if (!r) return { dist, el };
+    const M = 3; // marge (m) à l'intérieur du cadre
+    const ty2 = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const tx2 = ty2 * this.camera.aspect;
+    const f = new THREE.Vector3();
+    const rt = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    const Y = new THREE.Vector3(0, 1, 0);
+    const ok = (d, e) => {
+      const ce = Math.cos(e);
+      const px = tx + d * ce * Math.sin(az);
+      const py = ty + d * Math.sin(e);
+      const pz = tz + d * ce * Math.cos(az);
+      f.set(tx - px, ty - py, tz - pz).normalize();
+      rt.crossVectors(f, Y).normalize();
+      up.crossVectors(rt, f);
+      // les 4 coins de l'écran doivent toucher le sol à l'intérieur de la photo
+      for (const sx of [-1, 1])
+        for (const sy of [-1, 1]) {
+          dir.copy(f).addScaledVector(rt, sx * tx2).addScaledVector(up, sy * ty2);
+          if (dir.y > -1e-3) return false;
+          const s = -py / dir.y;
+          const hx = px + dir.x * s;
+          const hz = pz + dir.z * s;
+          if (hx < r.x0 + M || hx > r.x1 - M || hz < r.z0 + M || hz > r.z1 - M) return false;
+        }
+      return true;
+    };
+    if (ok(dist, el)) return { dist, el };
+    const bisect = (lo, hi, good) => {
+      // lo = valeur sûre, hi = valeur demandée ; renvoie la valeur sûre la plus proche de hi
+      for (let i = 0; i < 14; i++) {
+        const m = (lo + hi) / 2;
+        if (good(m)) lo = m;
+        else hi = m;
+      }
+      return lo;
+    };
+    const dMin = 60;
+    if (ok(dMin, el)) return { dist: bisect(dMin, dist, (d) => ok(d, el)), el };
+    const eMax = 1.45;
+    if (ok(dist, eMax)) return { dist, el: bisect(eMax, el, (e) => ok(dist, e)) };
+    return { dist: bisect(dMin, dist, (d) => ok(d, eMax)), el: eMax };
+  }
+
+  get siteClamp() {
+    return AERIAL.has(this.shotName) && !this.vipOn;
+  }
+
   flyTo(shot, { duration = 2.4, lift = 0, ease = 'power3.inOut' } = {}) {
     if (!shot) return null;
     this.shotName = shot.name;
+    if (AERIAL.has(shot.name)) {
+      const fit = this.fitSite(shot.t[0], shot.t[1], shot.t[2], shot.dist, shot.el, shot.az);
+      shot = { ...shot, dist: fit.dist, el: fit.el };
+    }
     // Intègre l'effet de scroll du hero dans l'état courant (pas de saut)
     if (this.fx.weight) {
       const k = this.fx.hero * this.fx.weight;
@@ -381,6 +445,7 @@ export class Stage {
 
   jumpTo(shot) {
     if (!shot) return;
+    this.shotName = shot.name;
     this.tween?.kill();
     this.tweening = false;
     Object.assign(this.cur, { tx: shot.t[0], ty: shot.t[1], tz: shot.t[2], az: shot.az, el: shot.el, dist: shot.dist });
@@ -414,6 +479,11 @@ export class Stage {
   zoom(factor, min = 2, max = 900) {
     if (this.tweening) return;
     this.cur.dist = clamp(this.cur.dist * factor, min, max);
+    // vue aérienne : le zoom arrière s'arrête au bord de la photo
+    if (this.siteClamp) {
+      const c = this.cur;
+      c.dist = Math.min(c.dist, this.fitSite(c.tx, c.ty, c.tz, c.dist, c.el, c.az).dist);
+    }
   }
 
   /* ── Expérience VIP (parcours au scroll) ─────────────────────────── */
@@ -766,9 +836,11 @@ export class Stage {
     }
     const c = this.cur;
     const k = this.fx.hero * this.fx.weight;
-    const dist = c.dist * (1 - 0.28 * k);
+    let dist = c.dist * (1 - 0.28 * k);
     const az = c.az + this.par.x * 0.04;
-    const el = clamp(c.el - 0.16 * k + this.par.y * 0.025, -0.6, 1.45);
+    let el = clamp(c.el - 0.16 * k + this.par.y * 0.025, -0.6, 1.45);
+    // vue aérienne : le cadre ne sort jamais de la photo (en tournant, la caméra s'ajuste en douceur)
+    if (this.siteClamp && !this.tweening) ({ dist, el } = this.fitSite(c.tx, c.ty, c.tz, dist, el, az));
     const ce = Math.cos(el);
     this.camera.position.set(c.tx + dist * ce * Math.sin(az), c.ty + dist * Math.sin(el), c.tz + dist * ce * Math.cos(az));
     this.camera.lookAt(c.tx, c.ty, c.tz);
