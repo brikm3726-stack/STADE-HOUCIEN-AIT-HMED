@@ -30,75 +30,90 @@ export function glowTexture() {
   return toTexture(c);
 }
 
-/** Pelouse rayée + tracés réglementaires + logo central. */
-export function pitchTexture({ low, aniso, logo = null }) {
-  const PX = low ? 12 : 22;
-  const W = 112;
-  const H = 76;
-  const [c, g] = makeCanvas(W * PX, H * PX);
+/**
+ * Pelouse naturelle (comme la photo du vrai terrain) : tonte en damier aux teintes d'herbe,
+ * passages de tondeuse, nuances et usure légère, puis tracés réglementaires et zones techniques.
+ * Le canevas couvre W × H m (jusqu'aux tribunes) ; le terrain de 105 × 68 m est centré.
+ */
+export function pitchTexture({ low, aniso, W = 124, H = 90 }) {
+  const PX = low ? 11 : 20;
+  const [c, g] = makeCanvas(Math.round(W * PX), Math.round(H * PX));
   const m = (v) => v * PX;
+  const ox = m((W - 105) / 2);
+  const oy = m((H - 68) / 2);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
-  // Tonte en grand damier contrasté (comme la pelouse du stade Hocine-Aït-Ahmed)
-  const cols = 18;
-  const rows = 12;
-  const cw = c.width / cols;
-  const ch = c.height / rows;
-  for (let i = 0; i < cols; i++) {
-    for (let j = 0; j < rows; j++) {
-      g.fillStyle = (i + j) % 2 ? '#2e8a3b' : '#4aa253';
-      g.fillRect(Math.floor(i * cw), Math.floor(j * ch), Math.ceil(cw) + 1, Math.ceil(ch) + 1);
+  // 1. Damier de tonte aligné sur le terrain : 20 bandes sur la longueur, 10 sur la largeur
+  const cw = m(105 / 20);
+  const ch = m(68 / 10);
+  const iMin = Math.floor(-ox / cw) - 1;
+  const iMax = Math.ceil((c.width - ox) / cw) + 1;
+  const jMin = Math.floor(-oy / ch) - 1;
+  const jMax = Math.ceil((c.height - oy) / ch) + 1;
+  for (let i = iMin; i < iMax; i++) {
+    for (let j = jMin; j < jMax; j++) {
+      const light = (((i + j) % 2) + 2) % 2 === 0;
+      const x = Math.floor(ox + i * cw);
+      const y = Math.floor(oy + j * ch);
+      g.fillStyle = light ? '#67a447' : '#427f35';
+      g.fillRect(x, y, Math.ceil(cw) + 1, Math.ceil(ch) + 1);
+      // passages de la tondeuse (≈ 53 cm) : stries très douces dans le sens de la tonte
+      g.fillStyle = light ? 'rgba(255,255,220,0.035)' : 'rgba(0,30,0,0.05)';
+      const pass = m(0.53);
+      if (light) for (let k = 0; k < ch; k += pass * 2) g.fillRect(x, y + k, Math.ceil(cw) + 1, pass);
+      else for (let k = 0; k < cw; k += pass * 2) g.fillRect(x + k, y, pass, Math.ceil(ch) + 1);
     }
   }
-  // Diagonales croisées de la tondeuse (effet losanges)
-  g.save();
-  const band = m(3.1);
-  for (const dir of [1, -1]) {
-    for (let k = -c.height; k < c.width + c.height; k += band * 2) {
-      g.fillStyle = dir > 0 ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.05)';
-      g.beginPath();
-      if (dir > 0) {
-        g.moveTo(k, 0);
-        g.lineTo(k + band, 0);
-        g.lineTo(k + band + c.height, c.height);
-        g.lineTo(k + c.height, c.height);
-      } else {
-        g.moveTo(k, c.height);
-        g.lineTo(k + band, c.height);
-        g.lineTo(k + band + c.height, 0);
-        g.lineTo(k + c.height, 0);
-      }
-      g.closePath();
-      g.fill();
-    }
+  // 2. Nuances naturelles (taches plus sèches / plus grasses)
+  for (let k = 0; k < (low ? 50 : 110); k++) {
+    const x = rnd() * c.width;
+    const y = rnd() * c.height;
+    const r = m(2 + rnd() * 9);
+    const grd = g.createRadialGradient(x, y, 0, x, y, r);
+    grd.addColorStop(0, rnd() < 0.5 ? 'rgba(150,140,60,0.07)' : 'rgba(10,50,10,0.07)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  g.restore();
-  // Grain
+  // 3. Usure légère : surfaces de but, points de penalty, rond central
+  const wear = (x, y, rx, ry, a) => {
+    g.save();
+    g.translate(x, y);
+    g.scale(1, ry / rx);
+    const grd = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+    grd.addColorStop(0, `rgba(140,118,62,${a})`);
+    grd.addColorStop(1, 'rgba(140,118,62,0)');
+    g.fillStyle = grd;
+    g.fillRect(-rx, -rx, rx * 2, rx * 2);
+    g.restore();
+  };
+  for (const side of [0, 1]) {
+    const gx = side ? ox + m(105) : ox;
+    const dir = side ? -1 : 1;
+    wear(gx + dir * m(2.5), oy + m(34), m(4.5), m(5.5), 0.22);
+    wear(gx + dir * m(11), oy + m(34), m(1.6), m(1.6), 0.18);
+  }
+  wear(ox + m(52.5), oy + m(34), m(3), m(3), 0.1);
+  // 4. Grain de l'herbe (pixel ≈ 5 cm)
   if (!low) {
     const img = g.getImageData(0, 0, c.width, c.height);
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
-      const n = (Math.random() - 0.5) * 14;
-      d[i] += n * 0.6;
+      const n = (rnd() - 0.5) * 16;
+      d[i] += n * 0.55;
       d[i + 1] += n;
-      d[i + 2] += n * 0.5;
+      d[i + 2] += n * 0.35;
     }
     g.putImageData(img, 0, 0);
   }
-  // Vignettage léger (éclairage central)
-  const vg = g.createRadialGradient(c.width / 2, c.height / 2, c.height * 0.2, c.width / 2, c.height / 2, c.width * 0.62);
-  vg.addColorStop(0, 'rgba(255,255,255,0.05)');
-  vg.addColorStop(1, 'rgba(0,0,0,0.28)');
-  g.fillStyle = vg;
-  g.fillRect(0, 0, c.width, c.height);
 
-  // Tracés
-  const ox = m((W - 105) / 2);
-  const oy = m((H - 68) / 2);
+  // 5. Tracés
   g.save();
   g.translate(ox, oy);
-  g.strokeStyle = 'rgba(255,255,255,0.92)';
-  g.fillStyle = 'rgba(255,255,255,0.92)';
-  g.lineWidth = Math.max(2, m(0.13));
+  g.strokeStyle = 'rgba(250,252,246,0.94)';
+  g.fillStyle = 'rgba(250,252,246,0.94)';
+  g.lineWidth = Math.max(2, m(0.12));
   g.strokeRect(0, 0, m(105), m(68));
   g.beginPath();
   g.moveTo(m(52.5), 0);
@@ -135,22 +150,100 @@ export function pitchTexture({ low, aniso, logo = null }) {
     g.arc(x, y, m(1), a0, a1);
     g.stroke();
   }
+  g.restore();
 
-  // Logo du club peint dans le rond central
-  if (logo) {
-    const r = m(9.15) - g.lineWidth;
-    g.save();
+  // 6. Zones techniques devant les bancs (pointillés, 1 m du bord du terrain)
+  g.save();
+  g.strokeStyle = 'rgba(250,252,246,0.85)';
+  g.lineWidth = Math.max(2, m(0.1));
+  g.setLineDash([m(0.6), m(0.45)]);
+  const X = (x) => m(x + W / 2);
+  const Z = (z) => m(z + H / 2);
+  for (const s of [-1, 1]) {
+    const xa = X(s * TECH_AREA.x0);
+    const xb = X(s * TECH_AREA.x1);
     g.beginPath();
-    g.arc(m(52.5), m(34), r, 0, Math.PI * 2);
-    g.clip();
-    g.globalAlpha = 0.95;
-    g.drawImage(logo, m(52.5) - r * 1.03, m(34) - r * 1.03, r * 2.06, r * 2.06);
-    g.restore();
+    g.moveTo(xa, Z(TECH_AREA.z1));
+    g.lineTo(xa, Z(TECH_AREA.z0));
+    g.lineTo(xb, Z(TECH_AREA.z0));
+    g.lineTo(xb, Z(TECH_AREA.z1));
+    g.stroke();
   }
-
   g.restore();
 
   return toTexture(c, { aniso });
+}
+
+/** Zone technique de chaque banc (m, côté tribune Sud) : |x| de x0 à x1, z de z0 à z1. */
+export const TECH_AREA = { x0: 3.95, x1: 14.85, z0: 35, z1: 40.8 };
+
+/** Brins d'herbe en niveaux de gris, répétés en gros plan (détail sous la caméra). */
+export function grassDetailTexture() {
+  const S = 128;
+  const [c, g] = makeCanvas(S, S);
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, S, S);
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  for (let k = 0; k < 2600; k++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const v = Math.floor(60 + rnd() * 140);
+    g.strokeStyle = `rgb(${v},${v},${v})`;
+    g.lineWidth = 0.8 + rnd() * 0.8;
+    const a = -Math.PI / 2 + (rnd() - 0.5) * 0.9;
+    const l = 2 + rnd() * 4;
+    for (const dx of [-S, 0, S])
+      for (const dy of [-S, 0, S]) {
+        g.beginPath();
+        g.moveTo(x + dx, y + dy);
+        g.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l);
+        g.stroke();
+      }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Béton clair des gradins (comme sur la photo) : grain, pores, légères traces. 1 tuile = 3 m. */
+export function concreteTexture() {
+  const S = 256;
+  const [c, g] = makeCanvas(S, S);
+  g.fillStyle = '#d5d7d2';
+  g.fillRect(0, 0, S, S);
+  let seed = 23;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  // traces et nuances de coffrage
+  for (let k = 0; k < 40; k++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const r = 10 + rnd() * 40;
+    const grd = g.createRadialGradient(x, y, 0, x, y, r);
+    grd.addColorStop(0, rnd() < 0.6 ? 'rgba(120,118,108,0.035)' : 'rgba(255,255,250,0.04)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    for (const dx of [-S, 0, S])
+      for (const dy of [-S, 0, S]) {
+        g.fillStyle = grd;
+        g.save();
+        g.translate(dx, dy);
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+        g.restore();
+      }
+  }
+  const img = g.getImageData(0, 0, S, S);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    let n = (rnd() - 0.5) * 14;
+    if (rnd() < 0.006) n -= 50; // pores
+    d[i] += n;
+    d[i + 1] += n;
+    d[i + 2] += n * 0.95;
+  }
+  g.putImageData(img, 0, 0);
+  const t = toTexture(c, { repeat: true });
+  t.repeat.set(1 / 3, 1 / 3);
+  return t;
 }
 
 /* Couleurs du stade */

@@ -15,7 +15,10 @@ import {
   algeriaFlagTexture,
   jskFlagTexture,
   netTexture,
+  grassDetailTexture,
+  concreteTexture,
 } from './textures.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { buildRoof } from './roof.js';
 import { buildVipLounge, vipPhiRange } from './vip.js';
 import { buildStreets } from './streets.js';
@@ -163,7 +166,7 @@ function buildTunnels(root, tunnels, { low }) {
     const { p0, p1, phi } = t;
     const stp = { step: D(0.5) };
     // couloir : sol, plafond, fond, parois latérales
-    add(buildStrip([[0, 0.025], [B, 0.025]], p0, p1, stp), floor, false);
+    add(buildStrip([[0, 0.06], [B, 0.06]], p0, p1, stp), floor, false);
     add(buildStrip([[B, H], [0, H]], p0, p1, stp), ceil);
     add(buildStrip([[B, 0], [B, H]], p0, p1, { step: D(0.5), uScale: 1 / arcLength(p0, p1, B), vNormalize: true }), backMat, false);
     for (const e of [p0, p1]) add(rayShape(e, [[0, 0], [B, 0], [B, H], [PORTAL.o, H], [PORTAL.o, PORTAL.y], [0, PORTAL.y]]), wall);
@@ -226,9 +229,236 @@ function buildTunnels(root, tunnels, { low }) {
     const len = sections * (secLen - 0.15) + 0.35;
     const mat = new THREE.Mesh(new THREE.PlaneGeometry(t.main ? 3.8 : 2.8, len), floor);
     mat.rotation.x = -Math.PI / 2;
-    mat.position.set(0, 0.045, -len / 2 + 0.1);
+    mat.position.set(0, 0.075, -len / 2 + 0.1);
     mat.userData.noCast = true;
     grp.add(mat);
+    root.add(grp);
+  }
+}
+
+/** Cylindre (tube) de a à b, sans uv, prêt à fusionner. */
+function rodGeometry(a, b, r, seg = 6) {
+  const d = new THREE.Vector3().subVectors(b, a);
+  const geo = new THREE.CylinderGeometry(r, r, d.length(), seg, 1, true);
+  geo.deleteAttribute('uv');
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+  geo.applyQuaternion(q);
+  const m = a.clone().addScaledVector(d, 0.5);
+  geo.translate(m.x, m.y, m.z);
+  return geo;
+}
+
+/**
+ * Escaliers des allées : sur chaque rang de gradin, une demi-marche (2 marches par rang,
+ * comme dans un vrai stade), nez de marche jaunes et main courante centrale avec potelets.
+ */
+function buildAisleStairs(root, { profile, aisles, mat, low }) {
+  const AW = 1.12; // largeur de l'allée
+  const treads = [];
+  for (let k = 0; k + 2 < profile.length; k++) {
+    const [oA, yA] = profile[k];
+    const [oB, yB] = profile[k + 1];
+    const [oC, yC] = profile[k + 2];
+    const rise = yC - yB;
+    if (Math.abs(yA - yB) < 1e-6 && oB > oA && Math.abs(oC - oB) < 1e-6 && rise > 0 && rise < 0.7) treads.push({ oA, oB, y: yA, rise });
+  }
+  const nose = new THREE.MeshStandardMaterial({ color: 0xf2c014, roughness: 0.5 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd9dee0, roughness: 0.3, metalness: 0.8 });
+  const steps = [];
+  const noses = [];
+  const rods = [];
+  const dummy = new THREE.Object3D();
+  const place = (list, phi, o, y, w, h, d) => {
+    const p = sep(phi, o);
+    const n = outward(phi, o);
+    dummy.position.set(p.x, y, p.y);
+    dummy.rotation.set(0, Math.atan2(n.x, n.y), 0);
+    dummy.scale.set(w, h, d);
+    dummy.updateMatrix();
+    list.push(dummy.matrix.clone());
+  };
+  const Y0 = 0.03; // l'allée peinte est posée 3 cm au-dessus du béton
+  for (const { phi, minO } of aisles) {
+    const tiers = [[], []];
+    for (const t of treads) {
+      if (t.oA < minO - 1e-6) continue;
+      const half = Math.min(0.45, (t.oB - t.oA) / 2);
+      const o0 = t.oB - half;
+      // demi-marche à l'arrière du giron
+      place(steps, phi, (o0 + t.oB) / 2, t.y + Y0 + t.rise / 4, AW, t.rise / 2, t.oB - o0);
+      // nez de marche (bord avant de la demi-marche et du giron)
+      place(noses, phi, o0 + 0.03, t.y + Y0 + t.rise / 2 + 0.006, AW + 0.004, 0.016, 0.06);
+      place(noses, phi, t.oA + 0.03, t.y + Y0 + 0.006, AW + 0.004, 0.016, 0.06);
+      tiers[t.y < UPPER.base - 0.1 ? 0 : 1].push(t);
+    }
+    // main courante centrale, parallèle à la pente de chaque tribune
+    for (const list of tiers) {
+      if (list.length < 3) continue;
+      const H = 0.95;
+      const at = (t, f) => {
+        const o = t.oA + (t.oB - t.oA) * f;
+        const p = sep(phi, o);
+        return new THREE.Vector3(p.x, t.y + Y0 + t.rise * 0.25 + H, p.y);
+      };
+      const first = list[0];
+      const last = list[list.length - 1];
+      const a = at(first, 0.55);
+      const b = at(last, 0.55);
+      rods.push(rodGeometry(a, b, 0.024, low ? 5 : 8));
+      list.forEach((t, i) => {
+        if (i % 3 !== 0 && i !== list.length - 1) return;
+        const top = at(t, 0.3);
+        const p = sep(phi, t.oA + (t.oB - t.oA) * 0.3);
+        rods.push(rodGeometry(new THREE.Vector3(p.x, t.y + Y0, p.y), top, 0.018, low ? 4 : 6));
+      });
+    }
+  }
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  const addInst = (list, m) => {
+    if (!list.length) return;
+    const im = new THREE.InstancedMesh(cube, m, list.length);
+    list.forEach((mx, i) => im.setMatrixAt(i, mx));
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    root.add(im);
+  };
+  addInst(steps, mat);
+  addInst(noses, nose);
+  if (rods.length) root.add(new THREE.Mesh(mergeGeometries(rods), chrome));
+}
+
+/**
+ * Bancs de touche (remplaçants + staff), d'après la photo : coque vitrée cintrée sur arceaux
+ * en aluminium, plancher en gazon synthétique sur châssis à roulettes, sièges baquets
+ * (assise et dossier rembourrés, appui-tête). Les 2 sièges côté ligne médiane (entraîneur,
+ * adjoint) sont jaunes, les autres verts.
+ */
+export const DUGOUT = { seats: 14, pitch: 0.6, cx: 9.4, z: 41.75 };
+function buildDugouts(root, { low }) {
+  const L = DUGOUT.seats * DUGOUT.pitch + 0.5;
+  const alu = new THREE.MeshStandardMaterial({ color: 0xc8cdd0, roughness: 0.32, metalness: 0.85 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xdcebf0, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false });
+  const turf = new THREE.MeshStandardMaterial({ color: 0x2c7d37, roughness: 1 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0.02 });
+  // profil de la coque (z, y) : dos vertical, toit cintré, lèvre avant (+z = vers la pelouse)
+  const arcPts = [
+    [-0.86, 0.14],
+    [-0.88, 1.15],
+    [-0.8, 1.7],
+    [-0.5, 2.02],
+    [0.0, 2.14],
+    [0.5, 2.1],
+    [0.86, 1.94],
+  ].map(([z, y]) => new THREE.Vector2(z, y));
+  const arc2 = new THREE.SplineCurve(arcPts);
+  const arc = arc2.getSpacedPoints(low ? 12 : 24);
+
+  // siège baquet (pièces arrondies) + pied
+  const RB = (w, h, d, r, x, y, z, rx = 0) => {
+    const g = new RoundedBoxGeometry(w, h, d, low ? 1 : 2, r);
+    if (rx) g.rotateX(rx);
+    g.translate(x, y, z);
+    return g;
+  };
+  const recline = -0.16;
+  const seatParts = [
+    RB(0.5, 0.11, 0.48, 0.045, 0, 0.5, 0.02),
+    RB(0.07, 0.07, 0.44, 0.03, -0.22, 0.575, 0.02),
+    RB(0.07, 0.07, 0.44, 0.03, 0.22, 0.575, 0.02),
+    RB(0.48, 0.6, 0.11, 0.045, 0, 0.86, -0.23, recline),
+    RB(0.08, 0.52, 0.13, 0.035, -0.23, 0.84, -0.2, recline),
+    RB(0.08, 0.52, 0.13, 0.035, 0.23, 0.84, -0.2, recline),
+    RB(0.32, 0.2, 0.1, 0.045, 0, 1.3, -0.3, recline),
+  ];
+  const seatGeo = mergeGeometries(seatParts);
+  const legParts = [new THREE.CylinderGeometry(0.035, 0.045, 0.3, 10).translate(0, 0.3, -0.02), new THREE.BoxGeometry(0.3, 0.02, 0.26).translate(0, 0.155, -0.02)];
+  legParts.forEach((g) => g.deleteAttribute('uv'));
+  const legGeo = mergeGeometries(legParts);
+
+  const GREEN = new THREE.Color('#14a04a');
+  const YELLOW = new THREE.Color('#f2c014');
+  for (const side of [-1, 1]) {
+    const grp = new THREE.Group();
+    grp.position.set(side * DUGOUT.cx, 0, DUGOUT.z);
+    grp.rotation.y = Math.PI; // +z local → vers la pelouse (−z monde)
+    // châssis + plancher gazon + roulettes
+    const base = new THREE.Mesh(new THREE.BoxGeometry(L, 0.12, 1.78), alu);
+    base.position.set(0, 0.07, 0.02);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(L - 0.08, 0.025, 1.7), turf);
+    floor.position.set(0, 0.14, 0.02);
+    grp.add(base, floor);
+    for (const x of [-L / 2 + 0.25, L / 2 - 0.25])
+      for (const z of [-0.7, 0.75]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 12), alu);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(x, 0.06, z);
+        grp.add(w);
+      }
+    // coque vitrée (polycarbonate)
+    const pos = [];
+    const idx = [];
+    arc.forEach((p, i) => {
+      pos.push(-L / 2, p.y, p.x, L / 2, p.y, p.x);
+      if (i) idx.push(2 * i - 2, 2 * i - 1, 2 * i, 2 * i - 1, 2 * i + 1, 2 * i);
+    });
+    const shellGeo = new THREE.BufferGeometry();
+    shellGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    shellGeo.setIndex(idx);
+    shellGeo.computeVertexNormals();
+    const shell = new THREE.Mesh(shellGeo, glass);
+    shell.renderOrder = 2;
+    grp.add(shell);
+    // flancs vitrés
+    const sidePts = [...arc.map((p) => [p.x, p.y]), [0.3, 0.9], [-0.2, 0.14]];
+    const sideShape = new THREE.Shape(sidePts.map(([z, y]) => new THREE.Vector2(z, y)));
+    for (const x of [-L / 2, L / 2]) {
+      const sg = new THREE.ShapeGeometry(sideShape);
+      const sp = sg.attributes.position;
+      for (let i = 0; i < sp.count; i++) sp.setXYZ(i, x, sp.getY(i), sp.getX(i));
+      sg.computeVertexNormals();
+      const sm = new THREE.Mesh(sg, glass);
+      sm.renderOrder = 2;
+      grp.add(sm);
+    }
+    // arceaux, lisses longitudinales et cadre des flancs (aluminium)
+    const rods = [];
+    const R = (a, b, r = 0.022) => rods.push(rodGeometry(a, b, r, low ? 5 : 8));
+    const ribs = low ? 4 : 7;
+    for (let k = 0; k <= ribs; k++) {
+      const x = -L / 2 + (L * k) / ribs;
+      for (let i = 1; i < arc.length; i++) R(new THREE.Vector3(x, arc[i - 1].y, arc[i - 1].x), new THREE.Vector3(x, arc[i].y, arc[i].x), k === 0 || k === ribs ? 0.03 : 0.022);
+    }
+    for (const t of [0, 0.42, 0.62, 1]) {
+      const p = arc2.getPointAt(t);
+      R(new THREE.Vector3(-L / 2, p.y, p.x), new THREE.Vector3(L / 2, p.y, p.x), 0.02);
+    }
+    for (const x of [-L / 2, L / 2]) {
+      const tip = arc[arc.length - 1];
+      R(new THREE.Vector3(x, tip.y, tip.x), new THREE.Vector3(x, 0.9, 0.3), 0.026);
+      R(new THREE.Vector3(x, 0.9, 0.3), new THREE.Vector3(x, 0.14, -0.2), 0.026);
+    }
+    grp.add(new THREE.Mesh(mergeGeometries(rods), alu));
+    // sièges : entraîneur et adjoint (jaunes) du côté de la ligne médiane
+    const seats = new THREE.InstancedMesh(seatGeo, seatMat, DUGOUT.seats);
+    const legs = new THREE.InstancedMesh(legGeo, alu, DUGOUT.seats);
+    const dm = new THREE.Object3D();
+    for (let i = 0; i < DUGOUT.seats; i++) {
+      const lx = -L / 2 + 0.25 + DUGOUT.pitch * (i + 0.5);
+      dm.position.set(lx, 0, -0.12);
+      dm.updateMatrix();
+      seats.setMatrixAt(i, dm.matrix);
+      legs.setMatrixAt(i, dm.matrix);
+      const worldX = side * DUGOUT.cx - lx; // rotation de 180°
+      const rank = Math.abs(worldX);
+      const staff = rank < Math.abs(DUGOUT.cx) - L / 2 + 0.25 + DUGOUT.pitch * 2;
+      seats.setColorAt(i, (staff ? YELLOW : GREEN).clone().offsetHSL(0, 0, (Math.random() - 0.5) * 0.02));
+    }
+    seats.instanceMatrix.needsUpdate = true;
+    seats.instanceColor.needsUpdate = true;
+    legs.instanceMatrix.needsUpdate = true;
+    seats.computeBoundingSphere();
+    legs.computeBoundingSphere();
+    grp.add(seats, legs);
     root.add(grp);
   }
 }
@@ -292,42 +522,113 @@ function tint(geo, v) {
 }
 
 /**
- * Siège de stade.
- * Version détaillée : coque moulée (assise galbée + dossier incliné) sur pied de fixation.
- * Version légère (mobile) : deux pavés.
+ * Siège de stade moulé (comme la photo) : coque en plastique d'une pièce, assise creusée,
+ * haut dossier galbé aux coins arrondis, fixée par une console à la contremarche arrière.
+ * L'avant du siège est vers +z ; la contremarche du rang suivant est à z = -0.45.
  */
 function seatGeometry(detailed) {
-  const parts = [];
+  const NS = detailed ? 10 : 6; // segments le long du profil
+  const NW = detailed ? 4 : 2; // segments dans la largeur
+  const T = 0.035; // épaisseur de la coque
+  const line = new THREE.SplineCurve([
+    new THREE.Vector2(0.215, 0.405),
+    new THREE.Vector2(0.15, 0.44),
+    new THREE.Vector2(0.02, 0.445),
+    new THREE.Vector2(-0.1, 0.452),
+    new THREE.Vector2(-0.172, 0.505),
+    new THREE.Vector2(-0.196, 0.62),
+    new THREE.Vector2(-0.205, 0.75),
+    new THREE.Vector2(-0.2, 0.845),
+  ]);
+  const smooth = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // demi-largeur le long du profil : avant arrondi, dossier légèrement rétréci, haut arrondi
+  const halfW = (s) => {
+    let w = 0.232 - 0.03 * smooth(0.45, 1, s);
+    if (s < 0.1) w *= 0.88 + 0.12 * (s / 0.1);
+    if (s > 0.8) w *= Math.sqrt(1 - 0.62 * ((s - 0.8) / 0.2) ** 4);
+    return w;
+  };
+  const front = [];
+  const back = [];
+  for (let i = 0; i <= NS; i++) {
+    const s = i / NS;
+    const p = line.getPointAt(s);
+    const t = line.getTangentAt(s);
+    const nz = t.y;
+    const ny = -t.x; // normale côté assis (vers le haut sur l'assise, vers l'avant sur le dossier)
+    const wb = smooth(0.38, 0.62, s); // 0 = assise, 1 = dossier
+    const hw = halfW(s);
+    for (let j = 0; j <= NW; j++) {
+      const u = -1 + (2 * j) / NW;
+      const x = u * hw;
+      const z = p.x + 0.045 * u * u * wb; // dossier enveloppant : les bords avancent
+      const y = p.y + 0.022 * u * u * (1 - wb); // assise creusée : les bords remontent
+      front.push([x, y, z]);
+      back.push([x * (1 - T / hw / 2), y - T * ny, z - T * nz]);
+    }
+  }
+  const V = (i, j) => i * (NW + 1) + j;
+  const surface = (pts, flip) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3));
+    const idx = [];
+    for (let i = 0; i < NS; i++)
+      for (let j = 0; j < NW; j++) {
+        const a = V(i, j);
+        const b = V(i + 1, j);
+        const c = V(i, j + 1);
+        const d = V(i + 1, j + 1);
+        if (flip) idx.push(a, b, c, c, b, d);
+        else idx.push(a, c, b, c, d, b);
+      }
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  };
+  // tranche de la coque : chaque quad est orienté vers l'extérieur
+  const rimPos = [];
+  const center = new THREE.Vector3(0, 0.55, -0.05);
+  const quad = (a, b) => {
+    const A = new THREE.Vector3(...front[a]);
+    const B = new THREE.Vector3(...front[b]);
+    const C = new THREE.Vector3(...back[b]);
+    const Dd = new THREE.Vector3(...back[a]);
+    const n = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(Dd, A));
+    const mid = A.clone().add(B).multiplyScalar(0.5);
+    const out = mid.clone().sub(center);
+    const tris = n.dot(out) >= 0 ? [A, B, Dd, B, C, Dd] : [A, Dd, B, B, Dd, C];
+    for (const v of tris) rimPos.push(v.x, v.y, v.z);
+  };
+  for (let j = 0; j < NW; j++) {
+    quad(V(0, j), V(0, j + 1));
+    quad(V(NS, j), V(NS, j + 1));
+  }
+  for (let i = 0; i < NS; i++) {
+    quad(V(i, 0), V(i + 1, 0));
+    quad(V(i, NW), V(i + 1, NW));
+  }
+  const rim = new THREE.BufferGeometry();
+  rim.setAttribute('position', new THREE.Float32BufferAttribute(rimPos, 3));
+  rim.computeVertexNormals();
+
+  const parts = [tint(surface(front, false), 1), tint(surface(back, true), 0.86), tint(rim, 0.92)];
+  // console métallique vissée dans la contremarche arrière
+  const box = (w, h, d, x, y, z) => {
+    const b = new THREE.BoxGeometry(w, h, d);
+    b.deleteAttribute('uv');
+    b.translate(x, y, z);
+    return tint(b, 0.2);
+  };
+  parts.push(box(0.05, 0.04, 0.42, 0, 0.385, -0.235));
   if (detailed) {
-    const V = (z, y) => new THREE.Vector2(z, y);
-    const shape = new THREE.Shape();
-    // Surface d'assise (avant → dossier), en (profondeur, hauteur) ; l'avant du siège est vers +z
-    shape.moveTo(0.225, 0.4);
-    shape.splineThru([V(0.19, 0.44), V(0.06, 0.43), V(-0.1, 0.435), V(-0.16, 0.48), V(-0.185, 0.62), V(-0.19, 0.78), V(-0.17, 0.86)]);
-    // Arrière de la coque (épaisseur ≈ 3,5 cm), retour vers l'avant
-    shape.lineTo(-0.205, 0.865);
-    shape.splineThru([V(-0.225, 0.78), V(-0.22, 0.62), V(-0.195, 0.47), V(-0.13, 0.395), V(0.06, 0.39), V(0.2, 0.385)]);
-    shape.closePath();
-    const shell = new THREE.ExtrudeGeometry(shape, { depth: 0.46, bevelEnabled: false, curveSegments: 3 });
-    shell.rotateY(-Math.PI / 2);
-    shell.translate(0.23, 0, 0);
-    parts.push(tint(shell, 1));
-    const post = new THREE.BoxGeometry(0.07, 0.4, 0.05);
-    post.translate(0, 0.2, -0.05);
-    parts.push(tint(post, 0.16));
-    const foot = new THREE.BoxGeometry(0.2, 0.03, 0.16);
-    foot.translate(0, 0.015, -0.05);
-    parts.push(tint(foot, 0.16));
-  } else {
-    const pan = new THREE.BoxGeometry(0.48, 0.07, 0.42);
-    pan.translate(0, 0.38, 0.04);
-    const back = new THREE.BoxGeometry(0.48, 0.42, 0.06);
-    back.translate(0, 0.62, -0.17);
-    parts.push(tint(pan, 1), tint(back, 1));
+    parts.push(box(0.15, 0.24, 0.02, 0, 0.28, -0.44));
+    parts.push(box(0.3, 0.025, 0.07, 0, 0.405, -0.06));
   }
   const g = mergeGeometries(parts);
   parts.forEach((p) => p.dispose());
-  g.computeVertexNormals();
   return g;
 }
 
@@ -370,7 +671,7 @@ function paintSeatLetters(refs, { text, blocks, rows, rowStart = 0 }) {
   g.restore();
   const mask = g.getImageData(0, 0, W, H).data;
   const yellow = new THREE.Color('#f2c014');
-  const letter = new THREE.Color('#4b5c93');
+  const letter = new THREE.Color('#0f9a43'); // uniquement les couleurs du stade : vert sur jaune
   const tmp = new THREE.Color();
   for (const b of list) {
     for (let r = 0; r < rows; r++) {
@@ -408,34 +709,36 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   // Logo de la JSK (rond central, écrans géants, drapeaux, entrée principale)
   // + photos du site réel : sol (IMAGE 1) et ciel (IMAGE 2) ; sans elles, décor procédural
   const [logo, siteImg, skyImg] = await Promise.all([loadImage('images/jsk-logo.png'), loadImage(SITE_PHOTO.ground), loadImage(SITE_PHOTO.sky)]);
-  const pitch = pitchTexture({ low, aniso }); // rond central sans logo
+  const pitch = pitchTexture({ low, aniso, W: 124, H: 90 }); // rond central sans logo
   progress(0.2);
   await tick();
 
   /* Matériaux ----------------------------------------------------------- */
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x9ba19c, roughness: 0.9, metalness: 0.05, side: THREE.DoubleSide });
+  // béton clair des gradins (grain, pores, traces) ; uv des bandes = mètres
+  const concreteMap = concreteTexture();
+  concreteMap.anisotropy = aniso;
+  // teinte légèrement chaude + reflet du ciel atténué : le béton reste blanc à l'ombre (pas bleu)
+  const concrete = new THREE.MeshStandardMaterial({ color: 0xf4efe6, map: concreteMap, roughness: 0.92, metalness: 0, envMapIntensity: 0.45, emissive: 0x1c1a16, side: THREE.DoubleSide });
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x4c5458, roughness: 0.5, metalness: 0.6 });
   const white = new THREE.MeshStandardMaterial({ color: 0xe8eeeb, roughness: 0.4, metalness: 0.3 });
 
-  /* Pelouse ------------------------------------------------------------- */
-  const shape = new THREE.Shape();
-  for (let k = 0; k <= 180; k++) {
-    const p = sep((k / 180) * TAU, 0.2);
-    if (k === 0) shape.moveTo(p.x, -p.y);
-    else shape.lineTo(p.x, -p.y);
-  }
-  const infill = new THREE.Mesh(
-    new THREE.ShapeGeometry(shape),
-    new THREE.MeshLambertMaterial({ color: 0xb4c2b3 })
-  );
-  infill.rotation.x = -Math.PI / 2;
-  infill.userData.noCast = true;
-  root.add(infill);
-
-  const pitchMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(112, 76),
-    new THREE.MeshLambertMaterial({ map: pitch })
-  );
+  /* Pelouse : herbe naturelle jusqu'au pied des tribunes ------------------ */
+  const PW = 124;
+  const PH = 90;
+  const pitchMat = new THREE.MeshLambertMaterial({ map: pitch });
+  // brins d'herbe en gros plan (deux échelles), neutres vus de loin
+  const grassDetail = grassDetailTexture();
+  pitchMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDetail = { value: grassDetail };
+    sh.fragmentShader = 'uniform sampler2D uDetail;\n' + sh.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+      float gd = texture2D(uDetail, vMapUv * vec2(${(PW / 0.7).toFixed(1)}, ${(PH / 0.7).toFixed(1)})).r;
+      float gd2 = texture2D(uDetail, vMapUv * vec2(${(PW / 2.9).toFixed(1)}, ${(PH / 2.9).toFixed(1)})).r;
+      diffuseColor.rgb *= 0.84 + 0.32 * mix(gd2, gd, 0.6);`
+    );
+  };
+  const pitchMesh = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), pitchMat);
   pitchMesh.rotation.x = -Math.PI / 2;
   pitchMesh.position.y = 0.03;
   pitchMesh.userData.noCast = true;
@@ -568,8 +871,9 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
     // ouverture au milieu pour la sortie des tunnels des joueurs
     { len: 41.5, pos: [-24.25, 0.55, -37.5], ry: 0 },
     { len: 41.5, pos: [24.25, 0.55, -37.5], ry: 0 },
-    { len: 41.5, pos: [-24.25, 0.55, 37.5], ry: Math.PI },
-    { len: 41.5, pos: [24.25, 0.55, 37.5], ry: Math.PI },
+    // côté Sud : ouverture pour le tunnel et les deux bancs de touche
+    { len: 29.5, pos: [-30.25, 0.55, 37.5], ry: Math.PI },
+    { len: 29.5, pos: [30.25, 0.55, 37.5], ry: Math.PI },
     { len: 56, pos: [56, 0.55, 0], ry: -Math.PI / 2 },
     { len: 56, pos: [-56, 0.55, 0], ry: Math.PI / 2 },
   ];
@@ -596,7 +900,7 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   /* Tribunes (béton) ----------------------------------------------------- */
   const profile = standProfile();
   const rows = seatRows();
-  const seatGeo = seatGeometry(true);
+  const seatGeo = seatGeometry(!low);
   const spacing = low ? 1.05 : 0.62;
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
@@ -770,8 +1074,9 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   /* « J S K » écrit avec les sièges (tribune basse Nord, comme au vrai stade) ---- */
   paintSeatLetters(refs, { text: 'J S K', blocks: ['N2', 'N3', 'N4'], rows: LOWER.rows, rowStart: PORTAL.rows });
 
-  /* Allées blanches entre les blocs (escaliers, comme sur la vidéo) ------ */
-  const aisleMat = new THREE.MeshStandardMaterial({ color: 0xeceee9, roughness: 0.85, side: THREE.DoubleSide });
+  /* Allées entre les blocs : vrais escaliers (2 marches par rang) ---------- */
+  const aisleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: concreteMap, roughness: 0.85, envMapIntensity: 0.45, emissive: 0x24221e, side: THREE.DoubleSide });
+  const stairs = [];
   const aisleProfile = profile.slice(2, -1).map(([o, y]) => [o, y + 0.03]);
   const cuts = new Set(BLOCKS.flatMap((b) => [((b.range[0] % 360) + 360) % 360, ((b.range[1] % 360) + 360) % 360]));
   const aisleAbove = aisleProfile.filter(([o]) => o >= PORTAL.o - 1e-6);
@@ -780,29 +1085,15 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
     const dPhi = 0.6 / (A0 + 12);
     const hit = tunnelsNear(phi).some((t) => phi + dPhi > t.p0 && phi - dPhi < t.p1);
     root.add(new THREE.Mesh(buildStrip(hit ? aisleAbove : aisleProfile, phi - dPhi, phi + dPhi, { step: dPhi }), aisleMat));
+    stairs.push({ phi, minO: hit ? PORTAL.o : 0 });
   }
+  buildAisleStairs(root, { profile, aisles: stairs, mat: aisleMat, low });
 
   /* Tunnels (joueurs au milieu, accès aux corners) ----------------------- */
   buildTunnels(root, tunnels, { low });
 
-  /* Bancs de touche (côté tribune Sud) ----------------------------------- */
-  const tunnelMat = new THREE.MeshStandardMaterial({ color: 0xf2f3ef, roughness: 0.5 });
-  const benchMat = new THREE.MeshStandardMaterial({ color: 0x12a14b, roughness: 0.5 });
-  const canopyMat = new THREE.MeshStandardMaterial({ color: 0xbfd3dc, transparent: true, opacity: 0.55, roughness: 0.1, metalness: 0.2 });
-  for (const sx of [-1, 1]) {
-    const g = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.BoxGeometry(9, 0.4, 2.6), darkMetal);
-    base.position.y = 0.2;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(9, 2.2, 0.15), tunnelMat);
-    back.position.set(0, 1.3, 1.25);
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.12, 2.8), canopyMat);
-    canopy.position.set(0, 2.45, 0.1);
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.5, 0.6), benchMat);
-    bench.position.set(0, 0.65, 0.8);
-    g.add(base, back, canopy, bench);
-    g.position.set(sx * 13, 0, 39.6);
-    root.add(g);
-  }
+  /* Bancs de touche : remplaçants et staff (côté tribune Sud) ------------- */
+  buildDugouts(root, { low });
 
   /* Drapeaux de coin ------------------------------------------------------- */
   const poleGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.6, 6);
