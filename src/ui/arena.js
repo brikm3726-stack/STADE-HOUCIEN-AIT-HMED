@@ -2,6 +2,7 @@ import { ZONES, CATEGORIES, zoneById, blockById } from '../data/zones.js';
 import { CONFIG, formatPrice } from '../config.js';
 import { tickets, toast } from './cart.js';
 import { esc } from './util.js';
+import { initTicket } from './ticket.js';
 
 const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -36,6 +37,8 @@ export function initArena({ stage, section }) {
   const seatbar = document.getElementById('seatbar');
   const legend = document.getElementById('legend');
   const viewsEl = document.getElementById('views');
+  // billet de la place : sort en vue du siège, sans cacher la vue
+  const ticket = initTicket({ stage, section, seatbar });
   let view = 'overview';
 
   /* Vues caméra ------------------------------------------------------------------ */
@@ -146,7 +149,7 @@ export function initArena({ stage, section }) {
     showTip(`chair:${c.i}`, `<b>Loge VIP · Fauteuil ${c.i + 1}</b><span>${esc(cat.label)} · ${formatPrice(cat.price)}</span>`, x, y);
   };
 
-  const isUI = (el) => !!el.closest('button, a, input, .seatbar, .zonebar, .legend');
+  const isUI = (el) => !!el.closest('button, a, input, .seatbar, .zonebar, .legend, .tkt');
 
   /* Pointeur : survol, glisser pour tourner, clic ---------------------------------- */
   let down = null;
@@ -275,6 +278,8 @@ export function initArena({ stage, section }) {
         inCart ? 'Dans mes billets ✓' : `Acheter un ticket · ${formatPrice(c.price)}`
       }</span></button>`;
     seatbar.hidden = false;
+    if (mode === 'seat') ticket.update(sel);
+    ticket.place();
   }
 
   seatbar.addEventListener('click', (e) => {
@@ -385,6 +390,7 @@ export function initArena({ stage, section }) {
     zoneId = b.zone;
     sel = t;
     mode = 'block';
+    ticket.hide();
     hoverBlock(null);
     hoverSeat(null);
     stage.setFocusZone(b.zone);
@@ -407,6 +413,7 @@ export function initArena({ stage, section }) {
     zoneId = blockById.get(VIP_ID).zone;
     sel = { block: VIP_ID, row: -1, seat: Math.min(13, Math.max(0, i)), lounge: true };
     mode = 'block';
+    ticket.hide();
     stage.setFocusZone(zoneId);
     stage.setBlock(VIP_ID);
     const dur = dive ? 1.25 : far ? 1 : 0.55;
@@ -431,6 +438,8 @@ export function initArena({ stage, section }) {
     const shot = stage.shot('seat');
     seatAz0 = shot?.az || 0;
     stage.flyTo(shot, { duration: 0.95, lift: 0, ease: 'power2.inOut' });
+    // le billet sort quand la caméra arrive à la place
+    ticket.show(sel, { delay: 700 });
     if (!lookHint) {
       lookHint = true;
       toast(`<span>${fine ? 'Glissez la souris' : 'Glissez le doigt'} pour regarder tout le terrain · ${fine ? 'molette' : 'pincez'} pour zoomer</span>`);
@@ -442,6 +451,7 @@ export function initArena({ stage, section }) {
   function backToSeat() {
     if (!sel) return;
     mode = 'block';
+    ticket.hide();
     stage.setCrowdHide(null);
     stage.setFovK(1);
     stage.flyTo(stage.shot('seatclose'), { duration: 0.9, lift: 0, ease: 'power2.inOut' });
@@ -456,6 +466,7 @@ export function initArena({ stage, section }) {
     sel = null;
     picking = null;
     mode = 'overview';
+    ticket.hide();
     hoverSeat(null);
     stage.setBlock(null);
     stage.clearSeat();

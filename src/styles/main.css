@@ -3331,3 +3331,339 @@ html.is-vip::-webkit-scrollbar {
     transform: translateX(-50%);
   }
 }
+
+/* ── Billet de la place (vue du siège) : d'après le vrai billet du stade ───── */
+.tkt {
+  --paper: #f3edb1;
+  --ink: #23261a;
+  --muted: #6f6a3a;
+  --jsk: #12703a;
+  position: absolute;
+  left: 20px;
+  bottom: 96px;
+  z-index: 4;
+  width: min(470px, calc(100vw - 20px));
+  container-type: inline-size;
+  color: var(--ink);
+  pointer-events: auto;
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.38));
+  transform-origin: 12% 100%;
+}
+.tkt.is-in {
+  animation: tktOut 0.75s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+}
+.tkt.is-out {
+  animation: tktAway 0.3s ease-in both;
+}
+@keyframes tktOut {
+  0% {
+    opacity: 0;
+    transform: translateY(36px) rotate(-4deg) scale(0.94);
+    clip-path: inset(100% 0 0 0 round 10px);
+  }
+  60% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round 10px);
+  }
+  100% {
+    transform: none;
+    clip-path: inset(0 0 0 0 round 10px);
+  }
+}
+@keyframes tktAway {
+  to {
+    opacity: 0;
+    transform: translateY(24px) rotate(-2deg) scale(0.96);
+  }
+}
+.tkt .ar {
+  font-family: 'Segoe UI', Tahoma, 'Noto Naskh Arabic', 'Geeza Pro', sans-serif;
+  font-style: normal;
+  direction: rtl;
+  unicode-bidi: isolate;
+}
+.tkt__paper {
+  --cut: 19cqw;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--cut) 1fr;
+  aspect-ratio: 2.85;
+  border-radius: 1.6cqw;
+  background-color: var(--paper);
+  /* motifs en losanges (comme le fond du vrai billet) */
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 40%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg fill='none' stroke='%23b3ab4f' stroke-width='1.1' opacity='.5'%3E%3Cpath d='M14 3l7 11-7 11-7-11z'/%3E%3Cpath d='M14 9l3 5-3 5-3-5z'/%3E%3C/g%3E%3Cg fill='%23b3ab4f' opacity='.45'%3E%3Ccircle cx='0' cy='0' r='1.5'/%3E%3Ccircle cx='28' cy='0' r='1.5'/%3E%3Ccircle cx='0' cy='28' r='1.5'/%3E%3Ccircle cx='28' cy='28' r='1.5'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, 5.6cqw 5.6cqw;
+  /* encoches du talon détachable */
+  -webkit-mask:
+    radial-gradient(circle 1.5cqw at var(--cut) 0, #0000 97%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle 1.5cqw at var(--cut) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
+  mask:
+    radial-gradient(circle 1.5cqw at var(--cut) 0, #0000 97%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle 1.5cqw at var(--cut) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
+  overflow: hidden;
+}
+.tkt small,
+.tkt__lab {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8cqw;
+  font-size: 1.55cqw;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.tkt small .ar,
+.tkt__lab .ar {
+  letter-spacing: 0;
+  font-weight: 600;
+}
+.tkt b {
+  font-weight: 800;
+}
+
+/* talon */
+.tkt__stub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6cqw;
+  padding: 2cqw 1.4cqw;
+  border-right: 0.32cqw dashed rgba(60, 58, 28, 0.38);
+  text-align: center;
+}
+.tkt__stub .tkt__lab {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2cqw;
+  color: var(--ink);
+}
+.tkt__seat {
+  font-family: var(--f-display);
+  font-size: 10cqw;
+  line-height: 0.85;
+  color: var(--jsk);
+  font-variant-numeric: tabular-nums;
+}
+.tkt__preview {
+  margin-top: 0.6cqw;
+  padding: 0.35cqw 1cqw;
+  border: 0.25cqw solid rgba(18, 112, 58, 0.55);
+  border-radius: 0.6cqw;
+  font-size: 1.4cqw;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: var(--jsk);
+  transform: rotate(-6deg);
+}
+
+/* partie principale */
+.tkt__main {
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  gap: 0.9cqw;
+  min-width: 0;
+  padding: 2cqw 3cqw 2cqw 2.6cqw;
+}
+.tkt__top,
+.tkt__bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2.4cqw;
+}
+.tkt__top {
+  padding-right: 4.6cqw; /* place du bouton « réduire » */
+}
+.tkt__bottom {
+  grid-template-columns: 1.35fr 0.6fr 1fr;
+  padding-top: 0.9cqw;
+  border-top: 0.2cqw solid rgba(60, 58, 28, 0.25);
+}
+.tkt__top b,
+.tkt__bottom b {
+  display: block;
+  margin-top: 0.3cqw;
+  font-size: 2.35cqw;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tkt__price b {
+  color: var(--jsk);
+}
+.tkt__price b small {
+  display: block;
+  margin-top: 0.2cqw;
+  font-size: 1.3cqw;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+.tkt__mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2cqw;
+  min-height: 0;
+}
+.tkt__club {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 1.4cqw;
+}
+.tkt__club img {
+  grid-row: span 2;
+  width: 7.6cqw;
+  height: 7.6cqw;
+  object-fit: contain;
+}
+.tkt__club b {
+  font-family: var(--f-display);
+  font-size: 3.8cqw;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+.tkt__club .ar {
+  font-size: 1.9cqw;
+  color: var(--muted);
+}
+.tkt__big {
+  text-align: right;
+}
+.tkt__big small {
+  justify-content: flex-end;
+}
+.tkt__big b {
+  display: block;
+  font-family: var(--f-display);
+  font-size: 5.6cqw;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tkt__line {
+  display: flex;
+  justify-content: space-between;
+  gap: 2cqw;
+  font-size: 1.75cqw;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tkt__line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tkt__line b {
+  margin-right: 0.8cqw;
+  letter-spacing: 0.06em;
+}
+.tkt__line .ar b {
+  margin: 0 0.8cqw 0 0;
+}
+
+/* réduire / afficher */
+.tkt__toggle {
+  position: absolute;
+  top: 1.3cqw;
+  right: 1.3cqw;
+  width: 4.2cqw;
+  height: 4.2cqw;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 50%;
+  background: rgba(35, 38, 26, 0.12);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.tkt__toggle:hover {
+  background: rgba(35, 38, 26, 0.24);
+}
+.tkt__toggle::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 45%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.tkt__note {
+  margin: 6px 0 0 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+/* billet réduit : seul le talon reste visible */
+.tkt.is-min {
+  width: 96px;
+}
+.tkt.is-min .tkt__paper {
+  grid-template-columns: 1fr;
+  aspect-ratio: auto;
+  -webkit-mask: none;
+  mask: none;
+  border-radius: 10px;
+  background-size: auto, 20px 20px;
+}
+.tkt.is-min .tkt__main,
+.tkt.is-min .tkt__note {
+  display: none;
+}
+.tkt.is-min .tkt__stub {
+  padding: 22px 6px 10px;
+  border-right: 0;
+  cursor: pointer;
+  gap: 3px;
+}
+.tkt.is-min .tkt__lab {
+  font-size: 9px;
+}
+.tkt.is-min .tkt__seat {
+  font-size: 34px;
+}
+.tkt.is-min .tkt__preview {
+  display: none;
+}
+.tkt.is-min .tkt__toggle {
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+}
+.tkt.is-min .tkt__toggle::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 2px;
+  height: 45%;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+@media (max-width: 640px) {
+  .tkt {
+    left: 10px;
+  }
+  .tkt__note {
+    font-size: 9.5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tkt.is-in,
+  .tkt.is-out {
+    animation-duration: 0.01s;
+  }
+}
