@@ -125,11 +125,9 @@ function groundMaterial(tex, farColor) {
       void main() {
         // monde → pixel de la photo (rotation de 180°) → uv
         vec2 uv = vec2((uA.x - vXZ.x / uMpp) / uA.z, 1.0 - (uA.y - vXZ.y / uMpp) / uA.w);
-        // au-delà du cadre : prolongement en miroir (routes continues) de plus en plus flou
-        float d = length(max(max(-uv, uv - 1.0), 0.0) * uA.zw * uMpp);
-        vec2 m = 1.0 - abs(mod(uv, 2.0) - 1.0);
-        vec3 col = texture2D(uMap, m, clamp(d / 28.0, 0.0, 5.5)).rgb;
-        col = mix(col, uFar, smoothstep(0.0, 240.0, d) * 0.8);
+        // le sol s'arrête net au cadre de la photo (aucun prolongement flou)
+        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
+        vec3 col = texture2D(uMap, uv).rgb;
         // grain de l'herbe vu de près (la photo seule serait floue)
         float green = clamp((col.g - max(col.r, col.b)) * 5.0, 0.0, 1.0);
         float near = 1.0 - smoothstep(25.0, 140.0, vDist);
@@ -162,8 +160,12 @@ export function buildPhotoGround(root, refs, { img, aniso = 8, facadeO = 27.6 })
   const far = averageColor(img, 0, 0, img.width, img.height);
 
   const mat = groundMaterial(tex, far);
-  const geo = new THREE.CircleGeometry(2400, 96);
+  // plan aux dimensions exactes de la photo
+  const c0 = photoToWorld(0, 0);
+  const c1 = photoToWorld(SITE_PHOTO.w, SITE_PHOTO.h);
+  const geo = new THREE.PlaneGeometry(Math.abs(c0.x - c1.x), Math.abs(c0.z - c1.z));
   geo.rotateX(-Math.PI / 2);
+  geo.translate((c0.x + c1.x) / 2, 0, (c0.z + c1.z) / 2);
   const ground = new THREE.Mesh(geo, mat);
   ground.position.y = -0.03;
   ground.userData.noCast = true;
@@ -171,8 +173,9 @@ export function buildPhotoGround(root, refs, { img, aniso = 8, facadeO = 27.6 })
   root.add(ground);
 
   // Ombres portées du stade sur la photo (les ombres des arbres y sont déjà)
-  const shadowGeo = new THREE.PlaneGeometry(380, 380);
+  const shadowGeo = new THREE.PlaneGeometry(380, 350);
   shadowGeo.rotateX(-Math.PI / 2);
+  shadowGeo.translate(0, 0, -5);
   const shadowMat = new THREE.ShadowMaterial({
     color: 0x0b1626,
     opacity: 0.55,
@@ -291,7 +294,7 @@ export function buildPhotoTrees(root, refs, { img, low, clear = [] }) {
   const z0 = photoToWorld(0, 0).z;
   const x1 = photoToWorld(P.w, P.h).x;
   const z1 = photoToWorld(P.w, P.h).z;
-  const MIRROR = low ? 0 : 60; // arbres prolongés en miroir au-delà du cadre, comme le sol
+  const MIRROR = 0; // plus de prolongement au-delà du cadre de la photo
   const rnd = (i, k) => {
     const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
     return s - Math.floor(s);

@@ -36,6 +36,221 @@ const TOP_Y = UPPER.base + (UPPER.rows - 1) * UPPER.rise; // 18.0
 const WALL_Y = 21.5;
 const FACADE_O = 27.6;
 
+/** Ouverture des tunnels sous la tribune basse : hauteur libre, palier au-dessus, profondeur. */
+const PORTAL = { h: 2.7, y: LOWER.base + 4 * LOWER.rise, o: LOWER.start + 5 * LOWER.depth, rows: 5, back: 9 };
+/** deg = position sur l'anneau (90° = Sud, 270° = Nord) ; half = demi-largeur (m) ; main = tunnel des joueurs. */
+const TUNNELS = [
+  { deg: 90, half: 2.6, main: true },
+  { deg: 270, half: 2.6, main: true },
+  // face à chaque drapeau de corner (point de la tribune le plus proche du corner)
+  { deg: 33.4, half: 2, main: false },
+  { deg: 146.6, half: 2, main: false },
+  { deg: 213.4, half: 2, main: false },
+  { deg: 326.6, half: 2, main: false },
+];
+
+/** Angle atteint en parcourant `len` mètres le long du bord de la tribune (o = 0) depuis phi. */
+function phiAtArc(phi, len, o = 0) {
+  const h = D(0.02) * Math.sign(len);
+  let acc = 0;
+  let p = sep(phi, o);
+  while (acc < Math.abs(len)) {
+    const q = sep(phi + h, o);
+    acc += p.distanceTo(q);
+    p = q;
+    phi += h;
+  }
+  return phi;
+}
+
+/** Longueur d'arc entre deux angles à la distance o. */
+function arcLength(p0, p1, o) {
+  let L = 0;
+  let prev = sep(p0, o);
+  for (let k = 1; k <= 24; k++) {
+    const p = sep(p0 + ((p1 - p0) * k) / 24, o);
+    L += p.distanceTo(prev);
+    prev = p;
+  }
+  return L;
+}
+
+/** Polygone vertical (o, y) posé sur le rayon d'angle phi (parois latérales des tunnels). */
+function rayShape(phi, pts) {
+  const shape = new THREE.Shape(pts.map(([o, y]) => new THREE.Vector2(o, y)));
+  const geo = new THREE.ShapeGeometry(shape);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const o = pos.getX(i);
+    const y = pos.getY(i);
+    const p = sep(phi, o);
+    pos.setXYZ(i, p.x, y, p.y);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Tunnels creusés sous la tribune basse : ouverture encadrée vert / jaune, couloir éclairé
+ * (sol, parois, plafond lumineux, fond avec porte lumineuse), palier vitré au-dessus.
+ * Tunnels des joueurs : galerie télescopique en arceaux jusqu'au bord de la pelouse.
+ */
+function buildTunnels(root, tunnels, { low }) {
+  const H = PORTAL.h;
+  const Y = PORTAL.y;
+  const B = PORTAL.back;
+  const DS = THREE.DoubleSide;
+  const green = new THREE.MeshStandardMaterial({ color: 0x0f8f45, roughness: 0.42, metalness: 0.15, side: DS });
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xf2c014, roughness: 0.4, metalness: 0.1, side: DS });
+  // le couloir est éclairé de l'intérieur (néons) : une part d'émissif garde les teintes à l'ombre
+  const floor = new THREE.MeshStandardMaterial({ color: 0x35503f, roughness: 0.92, emissive: 0x1d2a22, side: DS });
+  const ceil = new THREE.MeshStandardMaterial({ color: 0x4a5250, roughness: 0.8, emissive: 0x2a302e, side: DS });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe4e6, roughness: 0.25, metalness: 0.85, side: DS });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xbfd8e2, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.28, side: DS, depthWrite: false });
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xfff1d0, toneMapped: false, side: DS });
+  lamp.color.multiplyScalar(1.6);
+  // parois : soubassement vert, filet jaune, enduit blanc (uv = mètres, 3 m de haut)
+  const wallTex = canvasTex(4, 128, (g, w, h) => {
+    const yPx = (y) => h - (y / 3) * h;
+    g.fillStyle = '#eef0ec';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#0f8f45';
+    g.fillRect(0, yPx(1.1), w, h - yPx(1.1));
+    g.fillStyle = '#f2c014';
+    g.fillRect(0, yPx(1.22), w, yPx(1.1) - yPx(1.22));
+  });
+  wallTex.repeat.set(1, 1 / 3);
+  wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
+  const wall = new THREE.MeshStandardMaterial({ map: wallTex, emissiveMap: wallTex, emissive: 0xffffff, emissiveIntensity: 0.38, roughness: 0.6, side: DS });
+  // fond du couloir : porte lumineuse vers les vestiaires
+  const backTex = canvasTex(256, 128, (g, w, h) => {
+    const grd = g.createLinearGradient(0, 0, 0, h);
+    grd.addColorStop(0, '#20262a');
+    grd.addColorStop(1, '#2c3431');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, w, h);
+    const dw = w * 0.36;
+    const dh = h * 0.82;
+    const x = (w - dw) / 2;
+    const y = h - dh;
+    const lg = g.createLinearGradient(0, y, 0, h);
+    lg.addColorStop(0, '#fff6e0');
+    lg.addColorStop(1, '#d8cfb4');
+    g.fillStyle = lg;
+    g.fillRect(x, y, dw, dh);
+    g.fillStyle = '#0f8f45';
+    g.fillRect(x - 6, y - 6, dw + 12, 6);
+  });
+  const backMat = new THREE.MeshBasicMaterial({ map: backTex, side: DS });
+
+  const add = (geo, mat, cast = true) => {
+    const m = new THREE.Mesh(geo, mat);
+    if (!cast) m.userData.noCast = true;
+    root.add(m);
+    return m;
+  };
+  for (const t of tunnels) {
+    const { p0, p1, phi } = t;
+    const stp = { step: D(0.5) };
+    // couloir : sol, plafond, fond, parois latérales
+    add(buildStrip([[0, 0.025], [B, 0.025]], p0, p1, stp), floor, false);
+    add(buildStrip([[B, H], [0, H]], p0, p1, stp), ceil);
+    add(buildStrip([[B, 0], [B, H]], p0, p1, { step: D(0.5), uScale: 1 / arcLength(p0, p1, B), vNormalize: true }), backMat, false);
+    for (const e of [p0, p1]) add(rayShape(e, [[0, 0], [B, 0], [B, H], [PORTAL.o, H], [PORTAL.o, PORTAL.y], [0, PORTAL.y]]), wall);
+    // plafond lumineux : deux rampes LED
+    for (const k of [-0.3, 0.3]) {
+      const c = phiAtArc(phi, k * t.half * 1.4);
+      add(buildStrip([[0.4, H - 0.02], [B - 0.4, H - 0.02]], phiAtArc(c, -0.09), phiAtArc(c, 0.09), stp), lamp, false);
+    }
+    // encadrement : piliers verts, linteau vert souligné de jaune
+    const f0 = phiAtArc(p0, -0.35);
+    const f1 = phiAtArc(p1, 0.35);
+    for (const [a, b] of [[f0, p0], [p1, f1]]) add(buildStrip([[-0.08, 0], [-0.08, Y + 0.08], [0.02, Y + 0.08]], a, b, stp), green);
+    add(buildStrip([[-0.08, H - 0.02], [-0.08, Y + 0.08]], f0, f1, stp), green);
+    add(buildStrip([[-0.1, H - 0.02], [-0.1, H + 0.09]], f0, f1, stp), yellow);
+    // palier au-dessus : garde-corps vitré, main courante chromée
+    const RY = Y + 1.05;
+    add(buildStrip([[0.08, Y], [0.08, RY]], p0, p1, stp), glass, false);
+    add(buildStrip([[0.03, RY], [0.03, RY + 0.06], [0.13, RY + 0.06], [0.13, RY]], p0, p1, stp), chrome);
+    for (const e of [p0, p1]) {
+      add(rayShape(e, [[0.08, Y], [PORTAL.o, Y], [PORTAL.o, RY], [0.08, RY]]), glass, false);
+      add(rayShape(e, [[0.03, RY], [PORTAL.o, RY], [PORTAL.o, RY + 0.06], [0.03, RY + 0.06]]), chrome);
+    }
+
+    // galerie : télescopique (4 sections) pour les joueurs, auvent court aux corners
+    const p = sep(phi, 0);
+    const n = outward(phi, 0);
+    const grp = new THREE.Group();
+    grp.position.set(p.x, 0, p.y);
+    grp.rotation.y = Math.atan2(n.x, n.y); // +z local = vers la tribune, -z = vers la pelouse
+    const sections = t.main ? 4 : 1;
+    const secLen = t.main ? 1.75 : 1.3;
+    for (let i = 0; i < sections; i++) {
+      const W = (t.main ? 4.5 : 3.4) - i * 0.14;
+      const Hs = (t.main ? 2.62 : 2.5) - i * 0.07;
+      const zFront = 0.1 - i * (secLen - 0.15) - secLen; // avant de la section (côté pelouse)
+      const shell = new THREE.Mesh(archGeometry(W, Hs, 0.07, secLen, low), green);
+      shell.position.z = zFront;
+      grp.add(shell);
+      // cerclage jaune à l'avant de chaque section
+      const ring = new THREE.Mesh(archGeometry(W + 0.06, Hs + 0.04, 0.1, 0.12, low), yellow);
+      ring.position.z = zFront - 0.01;
+      grp.add(ring);
+      // nervures chromées
+      for (const f of [0.4, 0.75]) {
+        const rib = new THREE.Mesh(archGeometry(W + 0.02, Hs + 0.015, 0.05, 0.06, low), chrome);
+        rib.position.z = zFront + secLen * f;
+        grp.add(rib);
+      }
+      if (t.main) {
+        // roulettes : la galerie se replie le long du sol
+        for (const sx of [-1, 1]) {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 10), chrome);
+          wheel.rotation.z = Math.PI / 2;
+          wheel.position.set((sx * (W - 0.1)) / 2, 0.09, zFront + 0.25);
+          grp.add(wheel);
+        }
+      }
+    }
+    // tapis foncé jusqu'à la sortie
+    const len = sections * (secLen - 0.15) + 0.35;
+    const mat = new THREE.Mesh(new THREE.PlaneGeometry(t.main ? 3.8 : 2.8, len), floor);
+    mat.rotation.x = -Math.PI / 2;
+    mat.position.set(0, 0.045, -len / 2 + 0.1);
+    mat.userData.noCast = true;
+    grp.add(mat);
+    root.add(grp);
+  }
+}
+
+/** Arceau de tunnel : parois droites + voûte elliptique, ouvert en bas, extrudé sur `len`. */
+function archGeometry(W, Hh, th, len, low) {
+  const seg = low ? 10 : 20;
+  const wall = Hh * 0.62;
+  const curve = (w, h) => {
+    const list = [[-w / 2, 0], [-w / 2, wall]];
+    for (let k = 1; k < seg; k++) {
+      const a = Math.PI - (k / seg) * Math.PI;
+      list.push([(Math.cos(a) * w) / 2, wall + Math.sin(a) * (h - wall)]);
+    }
+    list.push([w / 2, wall], [w / 2, 0]);
+    return list;
+  };
+  const pts = [...curve(W, Hh), ...curve(W - 2 * th, Hh - th).reverse()];
+  const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  return new THREE.ExtrudeGeometry(shape, { depth: len, bevelEnabled: false, curveSegments: 1 });
+}
+
 function standProfile() {
   const p = [
     [0, 0],
@@ -121,7 +336,7 @@ function seatGeometry(detailed) {
  * fond jaune, lettres bleu ardoise, comme les lettres « JSK » du stade Hocine-Aït-Ahmed.
  * Les couleurs de base des sièges sont mises à jour (la sélection les restaure correctement).
  */
-function paintSeatLetters(refs, { text, blocks, rows }) {
+function paintSeatLetters(refs, { text, blocks, rows, rowStart = 0 }) {
   const list = blocks.map((id) => refs.blocks[id]).filter(Boolean);
   if (!list.length) return;
   // étendue horizontale (x) de la zone, rangs 0 → rows-1 (rang 1 en bas)
@@ -161,8 +376,9 @@ function paintSeatLetters(refs, { text, blocks, rows }) {
     for (let r = 0; r < rows; r++) {
       for (const s of b.rows[r]) {
         const px = Math.round(((s.pos.x - xMin) / (xMax - xMin)) * (W - 1));
-        const py = Math.round((1 - (r + 0.5) / rows) * (H - 1));
-        const on = mask[(py * W + px) * 4] > 127;
+        // les lettres occupent les rangs au-dessus du tunnel ; dessous, fond jaune
+        const py = Math.round((1 - (r - rowStart + 0.5) / (rows - rowStart)) * (H - 1));
+        const on = r >= rowStart && mask[(py * W + px) * 4] > 127;
         tmp.copy(on ? letter : yellow).offsetHSL(0, 0, (Math.random() - 0.5) * 0.03);
         b.baseColors[s.i].copy(tmp);
         b.seats.setColorAt(s.i, tmp);
@@ -192,7 +408,7 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   // Logo de la JSK (rond central, écrans géants, drapeaux, entrée principale)
   // + photos du site réel : sol (IMAGE 1) et ciel (IMAGE 2) ; sans elles, décor procédural
   const [logo, siteImg, skyImg] = await Promise.all([loadImage('images/jsk-logo.png'), loadImage(SITE_PHOTO.ground), loadImage(SITE_PHOTO.sky)]);
-  const pitch = pitchTexture({ low, aniso, logo });
+  const pitch = pitchTexture({ low, aniso }); // rond central sans logo
   progress(0.2);
   await tick();
 
@@ -225,50 +441,123 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   pitchMesh.userData.noCast = true;
   root.add(pitchMesh);
 
-  // Buts
+  // Buts : cadre réglementaire 7,32 × 2,44 m, arceaux arrière et vrai filet en volume
   const postMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, emissive: 0x222222 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0xd9dcdc, roughness: 0.4, metalness: 0.5 });
   const netTex = netTexture();
-  const netPlane = (w, h, cell = 0.24) => {
-    const t = netTex.clone();
-    t.repeat.set(w / cell, h / cell);
-    t.needsUpdate = true;
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
-    );
-    m.userData.noCast = true;
-    return m;
+  netTex.anisotropy = aniso;
+  const netMat = new THREE.MeshLambertMaterial({
+    map: netTex,
+    transparent: true,
+    alphaTest: 0.04,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const NET_CELL = 0.2; // maille de 20 cm
+  const GW = 7.32 / 2;
+  const GH = 2.44;
+  // profil du filet (profondeur, hauteur) : toit légèrement tombant, fond bombé jusqu'au sol
+  const netProfile = (t) => {
+    if (t < 0.4) {
+      const k = t / 0.4;
+      return [k * 1.3, GH - 0.12 * k - 0.05 * Math.sin(k * Math.PI)];
+    }
+    const k = (t - 0.4) / 0.6;
+    return [1.3 + 0.75 * Math.sin((k * Math.PI) / 2) + 0.12 * Math.sin(k * Math.PI), (GH - 0.12) * (1 - k)];
   };
+  const netGeometry = () => {
+    const NU = 30;
+    const NT = 24;
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    // nappe toit + fond (largeur × profil), avec un léger affaissement entre les supports
+    let len = 0;
+    const arc = [0];
+    for (let j = 1; j <= NT; j++) {
+      const [d0, h0] = netProfile((j - 1) / NT);
+      const [d1, h1] = netProfile(j / NT);
+      len += Math.hypot(d1 - d0, h1 - h0);
+      arc.push(len);
+    }
+    for (let j = 0; j <= NT; j++) {
+      const [d, h] = netProfile(j / NT);
+      for (let i = 0; i <= NU; i++) {
+        const u = i / NU;
+        const z = -GW + u * 2 * GW;
+        const sag = 0.1 * Math.sin(u * Math.PI) * Math.sin((j / NT) * Math.PI);
+        pos.push(d + sag, h - sag * 0.4, z);
+        uv.push((z + GW) / NET_CELL, arc[j] / NET_CELL);
+      }
+    }
+    for (let j = 0; j < NT; j++)
+      for (let i = 0; i < NU; i++) {
+        const a = j * (NU + 1) + i;
+        idx.push(a, a + NU + 1, a + 1, a + 1, a + NU + 1, a + NU + 2);
+      }
+    // côtés : du poteau jusqu'au profil
+    for (const z of [-GW, GW]) {
+      const base = pos.length / 3;
+      for (let j = 0; j <= NT; j++) {
+        const [d, h] = netProfile(j / NT);
+        const hs = Math.min(h, GH);
+        pos.push(0, hs, z, d, h, z);
+        uv.push(0, hs / NET_CELL, d / NET_CELL, h / NET_CELL);
+      }
+      for (let j = 0; j < NT; j++) {
+        const a = base + j * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+      // bas du côté (sous le fond) : du poteau au pied du filet
+      const b2 = pos.length / 3;
+      const [dEnd] = netProfile(1);
+      pos.push(0, 0, z, dEnd, 0, z, 0, Math.min(netProfile(1)[1], GH), z);
+      uv.push(0, 0, dEnd / NET_CELL, 0, 0, 0);
+      idx.push(b2, b2 + 1, b2 + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const netGeo = netGeometry();
   for (const sx of [-1, 1]) {
     const goal = new THREE.Group();
-    const postGeo = new THREE.CylinderGeometry(0.07, 0.07, 2.44, 8);
-    for (const z of [-3.66, 3.66]) {
+    const postGeo = new THREE.CylinderGeometry(0.06, 0.06, GH, 12);
+    for (const z of [-GW, GW]) {
       const post = new THREE.Mesh(postGeo, postMat);
-      post.position.set(0, 1.22, z);
+      post.position.set(0, GH / 2, z);
       goal.add(post);
     }
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 7.32, 8), postMat);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 7.32 + 0.12, 12), postMat);
     bar.rotation.x = Math.PI / 2;
-    bar.position.y = 2.44;
+    bar.position.y = GH;
     goal.add(bar);
-    // filet : fond, toit et côtés
-    const back = netPlane(7.32, 2.44);
-    back.rotation.y = Math.PI / 2;
-    back.position.set(sx * 2, 1.22, 0);
-    const top = netPlane(2, 7.32);
-    top.rotation.x = -Math.PI / 2;
-    top.position.set(sx * 1, 2.44, 0);
-    goal.add(back, top);
-    for (const z of [-3.66, 3.66]) {
-      const side = netPlane(2, 2.44);
-      side.position.set(sx * 1, 1.22, z);
-      goal.add(side);
+    // arceaux arrière (tubes fins) qui tiennent le filet
+    const tube = (a, b, r = 0.025) => {
+      const d = new THREE.Vector3().subVectors(b, a);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 6), frameMat);
+      m.position.copy(a).addScaledVector(d, 0.5);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      return m;
+    };
+    const [dTop, hTop] = netProfile(0.4);
+    const [dEnd] = netProfile(1);
+    for (const z of [-GW, GW]) {
+      goal.add(tube(new THREE.Vector3(0, GH - 0.02, z), new THREE.Vector3(dTop, hTop, z)));
+      goal.add(tube(new THREE.Vector3(dTop, hTop, z), new THREE.Vector3(dEnd, 0.02, z)));
+      goal.add(tube(new THREE.Vector3(0, 0.02, z), new THREE.Vector3(dEnd, 0.02, z), 0.02));
     }
-    const barBack = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 7.32, 6), postMat);
-    barBack.rotation.x = Math.PI / 2;
-    barBack.position.set(sx * 2, 2.44, 0);
-    goal.add(barBack);
+    goal.add(tube(new THREE.Vector3(dTop, hTop, -GW), new THREE.Vector3(dTop, hTop, GW)));
+    goal.add(tube(new THREE.Vector3(dEnd, 0.02, -GW), new THREE.Vector3(dEnd, 0.02, GW), 0.02));
+    const net = new THREE.Mesh(netGeo, netMat);
+    net.renderOrder = 1;
+    net.userData.noCast = true;
+    goal.add(net);
     goal.position.set(sx * 52.5, 0, 0);
+    if (sx < 0) goal.rotation.y = Math.PI;
     root.add(goal);
   }
 
@@ -276,8 +565,11 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   const ledMat = new THREE.MeshBasicMaterial({ map: led, toneMapped: false, side: THREE.DoubleSide });
   ledMat.color.setScalar(1.35);
   const boards = [
-    { len: 90, pos: [0, 0.55, -37.5], ry: 0 },
-    { len: 90, pos: [0, 0.55, 37.5], ry: Math.PI },
+    // ouverture au milieu pour la sortie des tunnels des joueurs
+    { len: 41.5, pos: [-24.25, 0.55, -37.5], ry: 0 },
+    { len: 41.5, pos: [24.25, 0.55, -37.5], ry: 0 },
+    { len: 41.5, pos: [-24.25, 0.55, 37.5], ry: Math.PI },
+    { len: 41.5, pos: [24.25, 0.55, 37.5], ry: Math.PI },
     { len: 56, pos: [56, 0.55, 0], ry: -Math.PI / 2 },
     { len: 56, pos: [-56, 0.55, 0], ry: Math.PI / 2 },
   ];
@@ -317,19 +609,38 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   refs.rowTier = rows.map((r) => r.tier);
 
   // Loge VIP (tribune Nord) : le mur entre les deux tribunes est ouvert sur sa largeur
-  const riserAt = profile.findIndex(([o, y]) => o === UPPER.start && y === CONCOURSE_Y);
   const [vip0, vip1] = vipPhiRange(UPPER.start);
+  // Tunnels sous la tribune basse : 2 au milieu des tribunes latérales (joueurs),
+  // 4 face aux corners. Les rangs 1 à PORTAL.rows sont remplacés par un palier.
+  const landAt = profile.findIndex(([o, y]) => Math.abs(o - PORTAL.o) < 1e-6 && Math.abs(y - PORTAL.y) < 1e-6);
+  const cutProfile = [[0, PORTAL.h], [0, PORTAL.y], ...profile.slice(landAt)];
+  const tunnels = TUNNELS.map((t) => ({ ...t, phi: D(t.deg), p0: phiAtArc(D(t.deg), -t.half), p1: phiAtArc(D(t.deg), t.half) }));
+  /** Tunnels ramenés près de l'angle ref (gestion du passage 360° → 0°). */
+  const tunnelsNear = (ref) =>
+    tunnels.map((t) => {
+      const k = TAU * Math.round((ref - t.phi) / TAU);
+      return { ...t, phi: t.phi + k, p0: t.p0 + k, p1: t.p1 + k };
+    });
   for (const z of standZones) {
     const a0 = D(z.range[0]);
     const a1 = D(z.range[1]);
     const mid = (a0 + a1) / 2;
     const st = { step: D(low ? 2 : 1) };
-    if (z.id === 'nord' && riserAt > 0 && vip0 > a0 && vip1 < a1) {
-      root.add(new THREE.Mesh(buildStrip(profile, a0, vip0, st), concrete));
-      root.add(new THREE.Mesh(buildStrip(profile.slice(0, riserAt + 1), vip0, vip1, st), concrete));
-      root.add(new THREE.Mesh(buildStrip(profile.slice(riserAt + 1), vip0, vip1, st), concrete));
-      root.add(new THREE.Mesh(buildStrip(profile, vip1, a1, st), concrete));
-    } else root.add(new THREE.Mesh(buildStrip(profile, a0, a1, st), concrete));
+    const zt = tunnelsNear(mid).filter((t) => t.p1 > a0 && t.p0 < a1);
+    const hasVip = z.id === 'nord' && vip0 > a0 && vip1 < a1;
+    const cuts = [a0, a1, ...(hasVip ? [vip0, vip1] : []), ...zt.flatMap((t) => [Math.max(a0, t.p0), Math.min(a1, t.p1)])].sort((p, q) => p - q);
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const s0 = cuts[k];
+      const s1 = cuts[k + 1];
+      if (s1 - s0 < 1e-6) continue;
+      const m = (s0 + s1) / 2;
+      const P = zt.some((t) => m > t.p0 && m < t.p1) ? cutProfile : profile;
+      const r = P.findIndex(([o, y]) => o === UPPER.start && y === CONCOURSE_Y);
+      if (hasVip && m > vip0 && m < vip1 && r > 0) {
+        root.add(new THREE.Mesh(buildStrip(P.slice(0, r + 1), s0, s1, st), concrete));
+        root.add(new THREE.Mesh(buildStrip(P.slice(r + 1), s0, s1, st), concrete));
+      } else root.add(new THREE.Mesh(buildStrip(P, s0, s1, st), concrete));
+    }
     const S = sep(mid, 12);
     const N = outward(mid, 12);
     const anchorP = sep(mid, 21);
@@ -380,6 +691,7 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
     const mats = [];
     const cols = [];
     const rowSeats = [];
+    const bt = tunnelsNear(mid).filter((t) => t.p1 > a0 - 0.1 && t.p0 < a1 + 0.1);
     rows.forEach((row) => {
       const list = [];
       let phi = a0;
@@ -387,7 +699,8 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
         const p = sep(phi, row.o);
         const pn = sep(phi + 1e-3, row.o);
         const speed = p.distanceTo(pn) / 1e-3;
-        if ((phi - a0) * speed > 0.9 && (a1 - phi) * speed > 0.9) {
+        const overTunnel = row.tier === 0 && row.i < PORTAL.rows && bt.some((t) => (phi - t.p0) * speed > -0.4 && (t.p1 - phi) * speed > -0.4);
+        if ((phi - a0) * speed > 0.9 && (a1 - phi) * speed > 0.9 && !overTunnel) {
           const n = outward(phi, row.o);
           dummy.position.set(p.x, row.y, p.y);
           dummy.rotation.set(0, Math.atan2(-n.x, -n.y), 0);
@@ -455,33 +768,25 @@ export async function buildStadium({ low, aniso, progress = () => {} }) {
   }
 
   /* « J S K » écrit avec les sièges (tribune basse Nord, comme au vrai stade) ---- */
-  paintSeatLetters(refs, { text: 'J S K', blocks: ['N2', 'N3', 'N4'], rows: LOWER.rows });
+  paintSeatLetters(refs, { text: 'J S K', blocks: ['N2', 'N3', 'N4'], rows: LOWER.rows, rowStart: PORTAL.rows });
 
   /* Allées blanches entre les blocs (escaliers, comme sur la vidéo) ------ */
   const aisleMat = new THREE.MeshStandardMaterial({ color: 0xeceee9, roughness: 0.85, side: THREE.DoubleSide });
   const aisleProfile = profile.slice(2, -1).map(([o, y]) => [o, y + 0.03]);
   const cuts = new Set(BLOCKS.flatMap((b) => [((b.range[0] % 360) + 360) % 360, ((b.range[1] % 360) + 360) % 360]));
+  const aisleAbove = aisleProfile.filter(([o]) => o >= PORTAL.o - 1e-6);
   for (const deg of cuts) {
     const phi = D(deg);
     const dPhi = 0.6 / (A0 + 12);
-    root.add(new THREE.Mesh(buildStrip(aisleProfile, phi - dPhi, phi + dPhi, { step: dPhi }), aisleMat));
+    const hit = tunnelsNear(phi).some((t) => phi + dPhi > t.p0 && phi - dPhi < t.p1);
+    root.add(new THREE.Mesh(buildStrip(hit ? aisleAbove : aisleProfile, phi - dPhi, phi + dPhi, { step: dPhi }), aisleMat));
   }
 
-  /* Tunnel des joueurs + bancs de touche (côté tribune Sud) ---------------- */
+  /* Tunnels (joueurs au milieu, accès aux corners) ----------------------- */
+  buildTunnels(root, tunnels, { low });
+
+  /* Bancs de touche (côté tribune Sud) ----------------------------------- */
   const tunnelMat = new THREE.MeshStandardMaterial({ color: 0xf2f3ef, roughness: 0.5 });
-  const tunnelGeo = new THREE.CylinderGeometry(1.6, 1.6, 5.5, 24, 1, false, 0, Math.PI);
-  tunnelGeo.rotateX(Math.PI / 2);
-  tunnelGeo.rotateZ(Math.PI / 2);
-  const tunnel = new THREE.Mesh(tunnelGeo, new THREE.MeshStandardMaterial({ color: 0x12a14b, roughness: 0.45, metalness: 0.1 }));
-  tunnel.position.set(0, 0, 40.2);
-  const tunnelBand = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.07, 6, 24, Math.PI), new THREE.MeshStandardMaterial({ color: 0xffd21f, roughness: 0.4 }));
-  tunnelBand.position.set(0, 0, 37.5);
-  root.add(tunnelBand);
-  root.add(tunnel);
-  const mouth = new THREE.Mesh(new THREE.CircleGeometry(1.45, 20, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x111413 }));
-  mouth.rotation.y = Math.PI;
-  mouth.position.set(0, 0.02, 37.43);
-  root.add(mouth);
   const benchMat = new THREE.MeshStandardMaterial({ color: 0x12a14b, roughness: 0.5 });
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0xbfd3dc, transparent: true, opacity: 0.55, roughness: 0.1, metalness: 0.2 });
   for (const sx of [-1, 1]) {

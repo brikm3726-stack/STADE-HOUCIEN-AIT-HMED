@@ -422,20 +422,30 @@ export function glassFacadeTextures(wallY = 21.5) {
   return { map, emissive };
 }
 
-/** Filet de but (maillage transparent). */
+/** Filet de but : mailles en losange (cordes blanches + léger voile pour la lecture de loin). */
 export function netTexture() {
   const [c, g] = makeCanvas(64, 64);
   g.clearRect(0, 0, 64, 64);
-  g.strokeStyle = 'rgba(255,255,255,0.95)';
-  g.lineWidth = 3;
+  g.fillStyle = 'rgba(255,255,255,0.1)';
+  g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(255,255,255,1)';
+  g.lineWidth = 5;
+  g.lineCap = 'square';
   g.beginPath();
-  for (const v of [1.5, 33.5]) {
-    g.moveTo(v, 0);
-    g.lineTo(v, 64);
-    g.moveTo(0, v);
-    g.lineTo(64, v);
+  for (const o of [-64, 0, 64]) {
+    g.moveTo(o, 0);
+    g.lineTo(o + 64, 64);
+    g.moveTo(o + 64, 0);
+    g.lineTo(o, 64);
   }
   g.stroke();
+  // nœuds
+  g.fillStyle = '#fff';
+  for (const [x, y] of [[0, 0], [64, 0], [0, 64], [64, 64], [32, 32]]) {
+    g.beginPath();
+    g.arc(x, y, 4, 0, Math.PI * 2);
+    g.fill();
+  }
   return toTexture(c, { repeat: true });
 }
 
