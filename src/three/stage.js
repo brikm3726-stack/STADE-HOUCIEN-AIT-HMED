@@ -337,14 +337,13 @@ export class Stage {
   }
 
   /**
-   * Vues aériennes : tout le cadre de l'écran reste sur la photo du site (arbres, verdure),
-   * jamais sur le vide au-delà. Renvoie { dist, el } corrigés pour l'orientation az :
-   * on rapproche d'abord la caméra, puis on la redresse si la vue est trop rasante.
+   * Vues aériennes : le cadre de l'écran reste sur le sol du site (photo + prolongement),
+   * dans TOUTES les orientations : tourner le stade ne change donc jamais le zoom.
    */
-  fitSite(tx, ty, tz, dist, el, az) {
+  siteOk(tx, ty, tz, d, e) {
     const r = this.refs?.siteRect;
-    if (!r) return { dist, el };
-    const M = 3; // marge (m) à l'intérieur du cadre
+    if (!r) return true;
+    const M = 3; // marge (m) à l'intérieur du sol
     const ty2 = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const tx2 = ty2 * this.camera.aspect;
     const f = new THREE.Vector3();
@@ -352,15 +351,16 @@ export class Stage {
     const up = new THREE.Vector3();
     const dir = new THREE.Vector3();
     const Y = new THREE.Vector3(0, 1, 0);
-    const ok = (d, e) => {
-      const ce = Math.cos(e);
+    const ce = Math.cos(e);
+    for (let k = 0; k < 16; k++) {
+      const az = (k / 16) * Math.PI * 2;
       const px = tx + d * ce * Math.sin(az);
       const py = ty + d * Math.sin(e);
       const pz = tz + d * ce * Math.cos(az);
       f.set(tx - px, ty - py, tz - pz).normalize();
       rt.crossVectors(f, Y).normalize();
       up.crossVectors(rt, f);
-      // les 4 coins de l'écran doivent toucher le sol à l'intérieur de la photo
+      // les 4 coins de l'écran doivent toucher le sol
       for (const sx of [-1, 1])
         for (const sy of [-1, 1]) {
           dir.copy(f).addScaledVector(rt, sx * tx2).addScaledVector(up, sy * ty2);
@@ -370,23 +370,26 @@ export class Stage {
           const hz = pz + dir.z * s;
           if (hx < r.x0 + M || hx > r.x1 - M || hz < r.z0 + M || hz > r.z1 - M) return false;
         }
-      return true;
-    };
-    if (ok(dist, el)) return { dist, el };
-    const bisect = (lo, hi, good) => {
-      // lo = valeur sûre, hi = valeur demandée ; renvoie la valeur sûre la plus proche de hi
-      for (let i = 0; i < 14; i++) {
-        const m = (lo + hi) / 2;
-        if (good(m)) lo = m;
-        else hi = m;
-      }
-      return lo;
-    };
-    const dMin = 60;
-    if (ok(dMin, el)) return { dist: bisect(dMin, dist, (d) => ok(d, el)), el };
-    const eMax = 1.45;
-    if (ok(dist, eMax)) return { dist, el: bisect(eMax, el, (e) => ok(dist, e)) };
-    return { dist: bisect(dMin, dist, (d) => ok(d, eMax)), el: eMax };
+    }
+    return true;
+  }
+
+  /** Valeur sûre la plus proche de `want` (safe = valeur connue valable). */
+  static bisect(safe, want, good) {
+    for (let i = 0; i < 14; i++) {
+      const m = (safe + want) / 2;
+      if (good(m)) safe = m;
+      else want = m;
+    }
+    return safe;
+  }
+
+  /** Plan aérien corrigé si besoin : on redresse un peu la vue, puis on rapproche. */
+  fitSite(tx, ty, tz, dist, el) {
+    if (this.siteOk(tx, ty, tz, dist, el)) return { dist, el };
+    const B = Stage.bisect;
+    if (this.siteOk(tx, ty, tz, dist, 1.45)) return { dist, el: B(1.45, el, (e) => this.siteOk(tx, ty, tz, dist, e)) };
+    return { dist: B(40, dist, (d) => this.siteOk(tx, ty, tz, d, 1.45)), el: 1.45 };
   }
 
   get siteClamp() {
@@ -397,7 +400,7 @@ export class Stage {
     if (!shot) return null;
     this.shotName = shot.name;
     if (AERIAL.has(shot.name)) {
-      const fit = this.fitSite(shot.t[0], shot.t[1], shot.t[2], shot.dist, shot.el, shot.az);
+      const fit = this.fitSite(shot.t[0], shot.t[1], shot.t[2], shot.dist, shot.el);
       shot = { ...shot, dist: fit.dist, el: fit.el };
     }
     // Intègre l'effet de scroll du hero dans l'état courant (pas de saut)
@@ -472,17 +475,25 @@ export class Stage {
   /** Incline la caméra (voir le ciel en baissant la vue) */
   tilt(dEl, min = -0.5, max = 1.45) {
     if (this.tweening) return;
-    this.cur.el = clamp(this.cur.el + dEl, min, max);
+    const c = this.cur;
+    const el = clamp(c.el + dEl, min, max);
+    // vue aérienne : on s'arrête avant de voir le bord du sol
+    if (this.siteClamp && el < c.el && !this.siteOk(c.tx, c.ty, c.tz, c.dist, el)) {
+      if (this.siteOk(c.tx, c.ty, c.tz, c.dist, c.el)) c.el = Stage.bisect(c.el, el, (e) => this.siteOk(c.tx, c.ty, c.tz, c.dist, e));
+      return;
+    }
+    c.el = el;
   }
 
   /** Zoom (molette / pincement) */
   zoom(factor, min = 2, max = 900) {
     if (this.tweening) return;
     this.cur.dist = clamp(this.cur.dist * factor, min, max);
-    // vue aérienne : le zoom arrière s'arrête au bord de la photo
-    if (this.siteClamp) {
-      const c = this.cur;
-      c.dist = Math.min(c.dist, this.fitSite(c.tx, c.ty, c.tz, c.dist, c.el, c.az).dist);
+    // vue aérienne : le zoom arrière s'arrête avant le bord du sol
+    const c = this.cur;
+    if (this.siteClamp && factor > 1 && !this.siteOk(c.tx, c.ty, c.tz, c.dist, c.el)) {
+      const prev = c.dist / factor;
+      c.dist = this.siteOk(c.tx, c.ty, c.tz, prev, c.el) ? Stage.bisect(prev, c.dist, (d) => this.siteOk(c.tx, c.ty, c.tz, d, c.el)) : Math.min(prev, c.dist);
     }
   }
 
@@ -836,11 +847,9 @@ export class Stage {
     }
     const c = this.cur;
     const k = this.fx.hero * this.fx.weight;
-    let dist = c.dist * (1 - 0.28 * k);
+    const dist = c.dist * (1 - 0.28 * k);
     const az = c.az + this.par.x * 0.04;
-    let el = clamp(c.el - 0.16 * k + this.par.y * 0.025, -0.6, 1.45);
-    // vue aérienne : le cadre ne sort jamais de la photo (en tournant, la caméra s'ajuste en douceur)
-    if (this.siteClamp && !this.tweening) ({ dist, el } = this.fitSite(c.tx, c.ty, c.tz, dist, el, az));
+    const el = clamp(c.el - 0.16 * k + this.par.y * 0.025, -0.6, 1.45);
     const ce = Math.cos(el);
     this.camera.position.set(c.tx + dist * ce * Math.sin(az), c.ty + dist * Math.sin(el), c.tz + dist * ce * Math.cos(az));
     this.camera.lookAt(c.tx, c.ty, c.tz);

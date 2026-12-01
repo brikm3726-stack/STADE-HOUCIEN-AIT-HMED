@@ -16,6 +16,9 @@ const TAU = Math.PI * 2;
  *  - photo tournée de 180° (rotation pure, pas de miroir) pour que la place pavée
  *    de l'ovale se trouve devant l'entrée principale, face à la caméra.
  * ────────────────────────────────────────────────────────────────────────── */
+/** Sol prolongé (en miroir, net) de SITE_EXTEND photo de chaque côté. */
+export const SITE_EXTEND = 1;
+
 export const SITE_PHOTO = {
   ground: 'images/site-surface.jpg',
   sky: 'images/site-ciel.jpg',
@@ -125,9 +128,10 @@ function groundMaterial(tex, farColor) {
       void main() {
         // monde → pixel de la photo (rotation de 180°) → uv
         vec2 uv = vec2((uA.x - vXZ.x / uMpp) / uA.z, 1.0 - (uA.y - vXZ.y / uMpp) / uA.w);
-        // le sol s'arrête net au cadre de la photo (aucun prolongement flou)
-        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
-        vec3 col = texture2D(uMap, uv).rgb;
+        // au-delà du cadre : la photo continue en miroir, aussi nette qu'à l'intérieur
+        // (le gradient de l'uv non replié évite les coutures de mipmap)
+        vec2 m = 1.0 - abs(mod(uv, 2.0) - 1.0);
+        vec3 col = textureGrad(uMap, m, dFdx(uv), dFdy(uv)).rgb;
         // grain de l'herbe vu de près (la photo seule serait floue)
         float green = clamp((col.g - max(col.r, col.b)) * 5.0, 0.0, 1.0);
         float near = 1.0 - smoothstep(25.0, 140.0, vDist);
@@ -160,10 +164,10 @@ export function buildPhotoGround(root, refs, { img, aniso = 8, facadeO = 27.6 })
   const far = averageColor(img, 0, 0, img.width, img.height);
 
   const mat = groundMaterial(tex, far);
-  // plan aux dimensions exactes de la photo
+  // sol : la photo au centre + une photo en miroir de chaque côté (3 × 3)
   const c0 = photoToWorld(0, 0);
   const c1 = photoToWorld(SITE_PHOTO.w, SITE_PHOTO.h);
-  const geo = new THREE.PlaneGeometry(Math.abs(c0.x - c1.x), Math.abs(c0.z - c1.z));
+  const geo = new THREE.PlaneGeometry(Math.abs(c0.x - c1.x) * (1 + 2 * SITE_EXTEND), Math.abs(c0.z - c1.z) * (1 + 2 * SITE_EXTEND));
   geo.rotateX(-Math.PI / 2);
   geo.translate((c0.x + c1.x) / 2, 0, (c0.z + c1.z) / 2);
   const ground = new THREE.Mesh(geo, mat);
@@ -294,7 +298,7 @@ export function buildPhotoTrees(root, refs, { img, low, clear = [] }) {
   const z0 = photoToWorld(0, 0).z;
   const x1 = photoToWorld(P.w, P.h).x;
   const z1 = photoToWorld(P.w, P.h).z;
-  const MIRROR = 0; // plus de prolongement au-delà du cadre de la photo
+  const MIRROR = low ? 70 : 140; // arbres 3D prolongés en miroir au-delà du cadre, comme le sol
   const rnd = (i, k) => {
     const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
     return s - Math.floor(s);
